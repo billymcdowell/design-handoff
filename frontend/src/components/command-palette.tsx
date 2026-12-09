@@ -9,6 +9,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandShortcut,
 } from "@/components/ui/command"
 import { pb } from "@/lib/pocketbase"
 import { escapeFilterValue } from "@/lib/pb-filter"
@@ -18,7 +19,10 @@ type Result = {
   id: string
   name: string
   projectId?: string
+  projectName?: string
 }
+
+const FRAME_RESULTS = 10
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false)
@@ -47,15 +51,29 @@ export function CommandPalette() {
         const q = escapeFilterValue(query)
         const [projects, frames] = await Promise.all([
           pb.collection("projects").getList(1, 5, { filter: `name ~ "${q}"` }),
-          pb.collection("frames").getList(1, 10, { filter: `name ~ "${q}"` }),
+          // Newest first so each screen resolves to its latest version.
+          pb.collection("frames").getList(1, FRAME_RESULTS * 3, {
+            filter: `name ~ "${q}"`,
+            sort: "-created",
+            expand: "project",
+            fields: "id,name,project,expand.project.name",
+          }),
         ])
+        const seen = new Set<string>()
+        const latestFrames = frames.items.filter((f) => {
+          const key = `${f.project}:${f.name}`
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
         setResults([
           ...projects.items.map((p) => ({ type: "project" as const, id: p.id, name: p.name })),
-          ...frames.items.map((f) => ({
+          ...latestFrames.slice(0, FRAME_RESULTS).map((f) => ({
             type: "frame" as const,
             id: f.id,
             name: f.name,
             projectId: f.project,
+            projectName: f.expand?.project?.name,
           })),
         ])
       } catch {
@@ -100,7 +118,12 @@ export function CommandPalette() {
                 .map((r) => (
                   <CommandItem key={`frame-${r.id}`} value={`frame-${r.id}`} onSelect={() => go(r)}>
                     <FrameIcon className="size-4" />
-                    {r.name}
+                    <span className="truncate">{r.name}</span>
+                    {r.projectName && (
+                      <CommandShortcut className="truncate tracking-normal">
+                        {r.projectName}
+                      </CommandShortcut>
+                    )}
                   </CommandItem>
                 ))}
             </CommandGroup>
