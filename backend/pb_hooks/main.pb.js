@@ -53,6 +53,22 @@ onRecordAfterDeleteSuccess((e) => {
   e.next()
 }, "frames")
 
+// Foundations and the component catalogue are shared rows that the plugin
+// and the web app read, merge and write back. A write that carries
+// expected_updated is refused when someone else saved in between, so the
+// client re-reads and merges instead of overwriting their changes.
+onRecordUpdateRequest(
+  (e) => {
+    const expected = e.requestInfo().body.expected_updated
+    if (expected !== undefined && expected !== e.record.original().getString("updated")) {
+      throw new ApiError(409, "Someone else saved this at the same time. Try again.")
+    }
+    e.next()
+  },
+  "foundations",
+  "component_libraries",
+)
+
 // Serve the Vite build from pb_public. The second arg enables index.html
 // fallback so React Router client routes (e.g. /projects/:id, /oauth/callback)
 // work on refresh.
