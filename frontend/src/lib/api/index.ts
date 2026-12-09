@@ -130,6 +130,8 @@ export async function getProjectFrames(projectId: string): Promise<Frame[]> {
     filter: projectFilter(projectId),
     sort: "-updated,-created",
     expand: frameExpand,
+    // The frame viewer loads this alongside getFramesByName; same path would autocancel.
+    requestKey: null,
   })
 }
 
@@ -139,6 +141,7 @@ export async function getFramesByName(projectId: string, name: string): Promise<
     filter: framesByNameFilter(projectId, name),
     sort: "-updated,-created",
     expand: frameExpand,
+    requestKey: null,
   })
 }
 
