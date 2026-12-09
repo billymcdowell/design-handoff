@@ -1,0 +1,13 @@
+{
+  "name": "design-handoff-backend",
+  "private": true,
+  "type": "module",
+  "description": "API rule tests for the PocketBase migrations and hooks. No dependencies: Node 22+ and a PocketBase binary.",
+  "scripts": {
+    "fetch-pocketbase": "sh scripts/fetch-pocketbase.sh",
+    "test": "node --test --test-concurrency=1 tests/"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

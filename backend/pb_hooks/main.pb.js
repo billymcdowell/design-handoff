@@ -20,8 +20,23 @@ onRecordCreateRequest((e) => {
   e.next()
 }, "users")
 
+// First Microsoft sign-in creates the account. It always starts as a
+// developer, and DH_ALLOWED_EMAIL_DOMAINS (comma-separated, e.g.
+// "example.com,example.co.uk") limits which work accounts may sign up.
+// Existing accounts and accounts an admin creates are not affected.
 onRecordAuthWithOAuth2Request((e) => {
   if (e.isNewRecord) {
+    const allowed = ($os.getenv("DH_ALLOWED_EMAIL_DOMAINS") || "")
+      .split(",")
+      .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+      .filter((d) => d)
+    if (allowed.length > 0) {
+      const email = String((e.oAuth2User && e.oAuth2User.email) || e.createData.email || "").toLowerCase()
+      const domain = email.slice(email.lastIndexOf("@") + 1)
+      if (!email.includes("@") || !allowed.includes(domain)) {
+        throw new ForbiddenError("This email domain can't sign up here. Ask an admin to create your account.")
+      }
+    }
     e.createData["role"] = "developer"
   }
   e.next()
