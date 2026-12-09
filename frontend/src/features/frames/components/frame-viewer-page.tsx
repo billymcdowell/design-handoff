@@ -380,24 +380,34 @@ export default function FrameViewerPage({
   // Fit frame into the canvas once per frame. The transform node must keep its
   // design-pixel size (never flex-shrink) so layer overlays stay aligned with
   // the screenshot — scale only via the zoom transform.
+  const setZoomCentered = useCallback((next: number) => {
+    setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next * 100) / 100)))
+    setPanX(0)
+    setPanY(0)
+  }, [])
+
+  const zoomToFit = useCallback(() => {
+    const el = canvasRef.current
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return false
+    const availW = Math.max(1, el.clientWidth - CANVAS_PADDING)
+    const availH = Math.max(1, el.clientHeight - CANVAS_PADDING)
+    setZoomCentered(Math.min(1, availW / baseWidth, availH / baseHeight))
+    return true
+  }, [baseWidth, baseHeight, setZoomCentered])
+
   useEffect(() => {
     const el = canvasRef.current
     if (!el) return
 
     let fitted = false
     const ro = new ResizeObserver(() => {
-      if (fitted || el.clientWidth === 0 || el.clientHeight === 0) return
+      if (fitted || !zoomToFit()) return
       fitted = true
-      const availW = Math.max(1, el.clientWidth - CANVAS_PADDING)
-      const availH = Math.max(1, el.clientHeight - CANVAS_PADDING)
-      const next = Math.min(1, availW / baseWidth, availH / baseHeight)
-      setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next * 100) / 100)))
-      setPanX(0)
-      setPanY(0)
       ro.disconnect()
     })
     ro.observe(el)
     return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per frame, not when zoomToFit changes
   }, [baseWidth, baseHeight, frameId])
 
   // How far the frame may pan before an edge leaves the canvas. Panning is
@@ -431,8 +441,30 @@ export default function FrameViewerPage({
     panBy(0, 0)
   }, [panBy])
 
-  const handleZoomIn = () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100))
-  const handleZoomOut = () => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100))
+  const handleZoomIn = useCallback(
+    () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100)),
+    [],
+  )
+  const handleZoomOut = useCallback(
+    () => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100)),
+    [],
+  )
+
+  // Figma's zoom keys: Shift+1 fits the frame, Shift+0 shows it at 100%, + and - step.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      if (isEditableTarget(e.target)) return
+      if (e.shiftKey && e.code === "Digit1") zoomToFit()
+      else if (e.shiftKey && e.code === "Digit0") setZoomCentered(1)
+      else if (e.key === "=" || e.key === "+") handleZoomIn()
+      else if (e.key === "-" || e.key === "_") handleZoomOut()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [zoomToFit, setZoomCentered, handleZoomIn, handleZoomOut])
 
   const handleLayerClick = (layer: Layer, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -721,9 +753,16 @@ export default function FrameViewerPage({
               <Minus className="size-4" />
             </Button>
             {!isMobile && (
-              <span className="w-12 text-center font-mono text-xs tabular-nums">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-14 px-0 font-mono text-xs tabular-nums"
+                onClick={zoomToFit}
+                aria-label={`Zoom ${Math.round(zoom * 100)}%, zoom to fit`}
+                title="Zoom to fit (Shift+1)"
+              >
                 {Math.round(zoom * 100)}%
-              </span>
+              </Button>
             )}
             <Button variant="outline" size="icon" onClick={handleZoomIn} aria-label="Zoom in">
               <Plus className="size-4" />
