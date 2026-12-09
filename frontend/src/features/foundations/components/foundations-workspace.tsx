@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
+import { Check, Copy } from "lucide-react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,6 +13,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { copyToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import type {
   FoundationCategory,
@@ -26,6 +28,7 @@ import {
   tokensFromData,
 } from "../catalog"
 import {
+  cssVarReference,
   downloadTextFile,
   exportFoundationsCss,
   exportFoundationsTypeScript,
@@ -625,6 +628,36 @@ function Chip({
   )
 }
 
+function TokenCssVar({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false)
+  const handleCopy = async () => {
+    if (await copyToClipboard(value)) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    }
+  }
+  return (
+    <div>
+      <h3 className="text-muted-foreground mb-1 text-[10px] font-medium tracking-wide uppercase">
+        CSS variable
+      </h3>
+      <div className="flex items-center justify-between gap-2">
+        <code className="font-mono text-xs break-all">{value}</code>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 shrink-0 gap-1.5 text-xs"
+          onClick={handleCopy}
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? "Copied" : "Copy"}
+          <span className="sr-only"> CSS variable</span>
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function Inspector({
   token,
   modeId,
@@ -654,6 +687,7 @@ function Inspector({
   if (!token) return null
 
   const { leaf, resolved } = displayValueForToken(token, modeId)
+  const cssVar = cssVarReference(token, modeId)
 
   return (
     <div className="space-y-4">
@@ -676,6 +710,8 @@ function Inspector({
           <Badge variant="secondary">{token.numberKind}</Badge>
         )}
       </div>
+
+      {cssVar && <TokenCssVar key={token.id} value={cssVar} />}
 
       <div>
         <h3 className="text-muted-foreground mb-2 text-[10px] font-medium tracking-wide uppercase">
