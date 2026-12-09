@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import { Link, Outlet } from "react-router"
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
@@ -39,7 +40,9 @@ export function AppLayout() {
           </div>
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4">
-          <Outlet context={projectsState satisfies AppLayoutContext} />
+          <Suspense fallback={<div className="text-muted-foreground p-4">Loading…</div>}>
+            <Outlet context={projectsState satisfies AppLayoutContext} />
+          </Suspense>
         </div>
       </SidebarInset>
       <CommandPalette />
