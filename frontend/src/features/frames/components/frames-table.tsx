@@ -308,6 +308,7 @@ function FrameCardView({
           <img
             src={frameImageSrc(frame, { preview: true })}
             alt={frame.name}
+            loading="lazy"
             className="pointer-events-none h-full w-full object-cover object-top"
             draggable={false}
           />

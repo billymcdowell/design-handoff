@@ -319,6 +319,7 @@ function ComponentCard({ component }: { component: LibraryComponent }) {
           <img
             src={preview}
             alt=""
+            loading="lazy"
             className="max-h-full max-w-full object-contain p-4"
           />
         ) : (

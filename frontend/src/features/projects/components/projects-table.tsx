@@ -136,7 +136,12 @@ function ProjectCard({
       <Link to={`/projects/${project.id}`} className="block">
         <div className="bg-muted flex aspect-video items-center justify-center overflow-hidden">
           {thumb ? (
-            <img src={thumb} alt={project.name} className="h-full w-full object-cover" />
+            <img
+              src={thumb}
+              alt={project.name}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
           ) : (
             <FolderOpen className="text-muted-foreground size-10" />
           )}
