@@ -11,9 +11,9 @@ import {
 export default function FrameViewerRoute() {
   const { frameId } = useParams<{ frameId: string }>()
   const [searchParams] = useSearchParams()
-  const projectId = searchParams.get("projectId") ?? ""
-
   const { data: frame, isLoading: frameLoading } = useFrame(frameId)
+  // Links trimmed to /frame/{id} still know their project from the record.
+  const projectId = searchParams.get("projectId") || frame?.project || ""
   const { data: layers = [] } = useLayers(frameId)
   const { data: frameVersions = [] } = useFrameVersions(projectId, frame?.name)
   const { data: allFrames = [] } = useLatestFramesByProject(projectId)
