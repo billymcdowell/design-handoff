@@ -10,6 +10,23 @@ onRecordCreate((e) => {
   e.next()
 }, "users")
 
+// Self-service sign-up (records API or a first Microsoft login) can't pick a
+// role: anyone could otherwise register as a designer. Only a superuser
+// creating the user may set it.
+onRecordCreateRequest((e) => {
+  if (!e.hasSuperuserAuth()) {
+    e.record.set("role", "developer")
+  }
+  e.next()
+}, "users")
+
+onRecordAuthWithOAuth2Request((e) => {
+  if (e.isNewRecord) {
+    e.createData["role"] = "developer"
+  }
+  e.next()
+}, "users")
+
 // oauth_sessions: never accept a token on create (plugin only opens an empty
 // relay). Prevents planting a forged JWT without completing Microsoft login.
 onRecordCreate((e) => {
