@@ -236,13 +236,15 @@ export type LayerDetailSummary = {
   component?: LayerDetail["component"]
 }
 
-/** Batch-fetch padding + component specs for many layers in one filtered query (avoids N+1). */
+/** Padding + component specs for every layer of a frame in one query (avoids N+1).
+ *  Filters on the frame, not a list of layer ids, which PocketBase rejects past ~120 layers. */
 export async function getLayerPaddingMap(
-  layerIds: string[]
+  frameId: string
 ): Promise<Record<string, LayerDetailSummary>> {
-  if (layerIds.length === 0) return {}
-  const filter = layerIds.map((id) => `layer = "${escapeFilterValue(id)}"`).join(" || ")
-  const details = await pb.collection("layer_details").getFullList<LayerDetail>({ filter })
+  const details = await pb.collection("layer_details").getFullList<LayerDetail>({
+    filter: `layer.frame = "${escapeFilterValue(frameId)}"`,
+    fields: "layer,layout,component",
+  })
   const map: Record<string, LayerDetailSummary> = {}
   for (const d of details) {
     const padding = d.layout?.padding

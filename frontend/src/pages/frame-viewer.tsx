@@ -20,8 +20,7 @@ export default function FrameViewerRoute() {
   const { data: frameVersions = [] } = useFrameVersions(projectId, frame?.name)
   const { data: allFrames = [] } = useLatestFramesByProject(projectId)
   const { data: sections = [] } = useProjectSections(projectId)
-  const layerIds = (layers ?? []).map((l) => l.id)
-  const { data: layerDetailsMap = {} } = useLayerPaddingMap(layerIds)
+  const { data: layerDetailsMap = {} } = useLayerPaddingMap(frameId)
 
   if (frameLoading) return <div className="text-muted-foreground p-8">Loading frame…</div>
   if (!frame) return <div className="text-muted-foreground p-8">Frame not found</div>

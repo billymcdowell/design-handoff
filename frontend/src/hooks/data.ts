@@ -147,11 +147,11 @@ export function useProjectSections(projectId?: string) {
   )
 }
 
-export function useLayerPaddingMap(layerIds: string[]) {
+export function useLayerPaddingMap(frameId?: string) {
   return useAsync(
-    () => getLayerPaddingMap(layerIds),
-    `layer-padding:${layerIds.join(",")}`,
-    layerIds.length > 0
+    () => getLayerPaddingMap(frameId!),
+    `layer-padding:${frameId}`,
+    !!frameId
   )
 }
 
