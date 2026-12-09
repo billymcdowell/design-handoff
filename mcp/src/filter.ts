@@ -14,8 +14,3 @@ export function layerFilter(layerId: string): string {
 export function frameLayersFilter(frameId: string): string {
   return `frame = "${escapeFilterValue(frameId)}"`
 }
-
-/** Build an OR filter for many layer ids, suitable for batching layer_details. */
-export function layersOrFilter(layerIds: string[]): string {
-  return layerIds.map((id) => `layer = "${escapeFilterValue(id)}"`).join(" || ")
-}

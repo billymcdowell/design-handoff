@@ -12,6 +12,8 @@ export interface Project {
 
 export interface Frame {
   id: string
+  collectionId?: string
+  collectionName?: string
   project: string
   /** Optional project section id for grouping screens. */
   section?: string
@@ -19,6 +21,9 @@ export interface Frame {
   width?: number
   height?: number
   thumbnail_url?: string
+  /** Uploaded screen image (file name). */
+  image?: string
+  /** Image URL from older publishes. */
   image_url?: string
   figma_url?: string
   page_name?: string
@@ -43,6 +48,26 @@ export interface Layer {
   clickable?: boolean
   sort_order?: number
   figma_node_id?: string
+}
+
+/** A Figma variable or style a layer uses. */
+export interface TokenRef {
+  id: string
+  name: string
+  cssVar?: string
+}
+
+/** One run of text in a text layer with mixed styles. */
+export interface TextSegment {
+  characters: string
+  fontFamily: string
+  fontSize: string
+  fontWeight: number
+  lineHeight: string
+  letterSpacing: string
+  color: string
+  textDecoration: string
+  textTransform: string
 }
 
 export interface LayerDetail {
@@ -70,19 +95,27 @@ export interface LayerDetail {
   }
   styles?: {
     backgroundColor?: string
+    background?: string
+    imageFill?: boolean
     borderRadius?: string
     borderWidth?: string
     borderColor?: string
+    borderStyle?: "solid" | "dashed"
+    strokeAlign?: "INSIDE" | "OUTSIDE" | "CENTER"
     boxShadow?: string
+    textShadow?: string
+    filter?: string
+    backdropFilter?: string
+    transform?: string
     opacity?: number
     effects?: Array<{
       type: string
       name: string
       properties: Array<{ label: string; value: string }>
     }>
-    backgroundColorToken?: { id: string; name: string }
-    borderColorToken?: { id: string; name: string }
-    effectStyle?: { id: string; name: string }
+    backgroundColorToken?: TokenRef
+    borderColorToken?: TokenRef
+    effectStyle?: TokenRef
   }
   typography?: {
     fontFamily?: string
@@ -98,8 +131,9 @@ export interface LayerDetail {
     text?: string
     content?: string
     value?: string
-    textStyle?: { id: string; name: string }
-    colorToken?: { id: string; name: string }
+    textStyle?: TokenRef
+    colorToken?: TokenRef
+    segments?: TextSegment[]
   } | null
   code?: { css?: string; tailwind?: string; react?: string }
   component?: {
@@ -118,25 +152,3 @@ export interface LayerDetail {
 }
 
 export type CodeFormat = "css" | "tailwind" | "react"
-
-export interface LayerSpecs {
-  layout?: LayerDetail["layout"]
-  styles?: LayerDetail["styles"]
-  typography?: LayerDetail["typography"]
-  code?: Partial<NonNullable<LayerDetail["code"]>>
-  component?: LayerDetail["component"]
-}
-
-export interface SpecLayer {
-  id: string
-  name: string
-  type: string
-  parent?: string
-  x?: number
-  y?: number
-  width?: number
-  height?: number
-  sort_order?: number
-  figma_node_id?: string
-  specs: LayerSpecs | null
-}

@@ -1,8 +1,8 @@
-import type { Layer, LayerDetail } from "../types.js"
+import { compactLayer } from "../compact.js"
 import { layerFilter } from "../filter.js"
 import { getPb } from "../pb.js"
-import { toLayerSpecs } from "./shared.js"
-import type { CodeFormat } from "../types.js"
+import type { CodeFormat, Layer, LayerDetail } from "../types.js"
+import { codeOptions } from "./shared.js"
 
 export type GetLayerSpecsArgs = {
   layer_id: string
@@ -10,18 +10,10 @@ export type GetLayerSpecsArgs = {
   code_formats?: CodeFormat[]
 }
 
-const ALL_CODE_FORMATS: CodeFormat[] = ["css", "tailwind", "react"]
-
 export async function getLayerSpecs(args: GetLayerSpecsArgs) {
   const layerId = args.layer_id.trim()
   if (!layerId) throw new Error("layer_id is required")
-
-  const includeCode = args.include_code !== false
-  const codeFormats =
-    args.code_formats && args.code_formats.length > 0
-      ? args.code_formats
-      : ALL_CODE_FORMATS
-
+  const options = codeOptions(args, true)
   const pb = getPb()
 
   let layer: Layer
@@ -42,17 +34,9 @@ export async function getLayerSpecs(args: GetLayerSpecsArgs) {
 
   return {
     layer: {
-      id: layer.id,
-      name: layer.name,
-      type: layer.type,
-      parent: layer.parent,
       frame: layer.frame,
-      x: layer.x,
-      y: layer.y,
-      width: layer.width,
-      height: layer.height,
-      sort_order: layer.sort_order,
-      specs: toLayerSpecs(detail, { includeCode, codeFormats }),
+      parent: layer.parent || undefined,
+      ...compactLayer(layer, detail, options),
     },
   }
 }

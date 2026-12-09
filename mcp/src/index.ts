@@ -10,9 +10,10 @@ import { listProjects } from "./tools/list-projects.js"
 
 const codeFormatSchema = z.enum(["css", "tailwind", "react"])
 
+// Compact JSON: indentation would add a large share of the tokens.
 function jsonResult(data: unknown) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    content: [{ type: "text" as const, text: JSON.stringify(data) }],
   }
 }
 
@@ -31,7 +32,7 @@ const server = new McpServer({
 
 server.tool(
   "get_design_specs",
-  "Fetch all layer specs for a design-handoff frame. Prefer this when the user shares a /frame/{frameId} URL. Returns frame metadata plus every layer with layout, styles, typography, and generated code (CSS/Tailwind/React). Use include_code=false to shrink large payloads; use get_layer_specs to drill into one node.",
+  "Fetch a design-handoff frame (one screen): an image of the screen plus its layer tree. Prefer this when the user shares a /frame/{frameId} URL. Each layer has its position and size in px and, where set, layout (padding, auto layout as flexbox), styles, typography and the component it uses. Values equal to the CSS default are left out, and design tokens are given by name (see get_foundations). Generated code is left out unless include_code is true; get_layer_specs returns it for one layer.",
   {
     url: z
       .string()
@@ -46,15 +47,21 @@ server.tool(
     include_code: z
       .boolean()
       .optional()
-      .describe("Include generated CSS/Tailwind/React (default true)"),
+      .describe("Include generated CSS/Tailwind/React for every layer (default false; large)"),
     code_formats: z
       .array(codeFormatSchema)
       .optional()
       .describe("Which code formats to include when include_code is true (default: all)"),
+    include_image: z
+      .boolean()
+      .optional()
+      .describe("Include an image of the screen (default true)"),
   },
   async (args) => {
     try {
-      return jsonResult(await getDesignSpecs(args))
+      const { specs, image } = await getDesignSpecs(args)
+      const result = jsonResult(specs)
+      return image ? { content: [...result.content, image] } : result
     } catch (err) {
       return errorResult(err)
     }
@@ -90,7 +97,7 @@ server.tool(
 
 server.tool(
   "get_layer_specs",
-  "Fetch specs for a single layer by id. Use after get_design_specs when focusing on one node, or when the full frame payload is too large.",
+  "Fetch one layer's specs by id, including generated CSS/Tailwind/React code. Use after get_design_specs to get code for the layer you are building.",
   {
     layer_id: z.string().describe("PocketBase layers record id"),
     include_code: z
@@ -113,7 +120,7 @@ server.tool(
 
 server.tool(
   "get_foundations",
-  "List the design tokens (Figma variables and styles) synced to design-handoff, with their CSS variable name and value per mode. Layer specs reference tokens by name (e.g. styles.backgroundColorToken.name); use this to turn those names into var(--…) references or concrete values.",
+  "List the design tokens (Figma variables and styles) synced to design-handoff, with their CSS variable name and value per mode. Layer specs name the tokens they use (e.g. styles.backgroundColorToken, typography.textStyle); use this to turn those names into var(--…) references or concrete values.",
   {
     query: z
       .string()
