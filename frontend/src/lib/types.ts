@@ -1,15 +1,8 @@
 import type { RecordModel } from "pocketbase"
 
-export const FIGMA_NODE_TYPES = [
-  "BOOLEAN_OPERATION", "CODE_BLOCK", "COMPONENT", "COMPONENT_SET", "CONNECTOR",
-  "DOCUMENT", "ELLIPSE", "EMBED", "FRAME", "GROUP", "HIGHLIGHT", "INSTANCE",
-  "INTERACTIVE_SLIDE_ELEMENT", "LINE", "LINK_UNFURL", "MEDIA", "PAGE",
-  "POLYGON", "RECTANGLE", "SECTION", "SHAPE_WITH_TEXT", "SLICE", "SLIDE",
-  "SLIDE_GRID", "SLIDE_ROW", "SLOT", "STAMP", "STAR", "STICKY", "TABLE", "TABLE_CELL",
-  "TEXT", "TEXT_PATH", "TRANSFORM_GROUP", "VECTOR", "WASHI_TAPE", "WIDGET",
-] as const
-
-export type LayerType = (typeof FIGMA_NODE_TYPES)[number]
+/** Figma node type, e.g. "FRAME" or "TEXT". Kept open: Figma adds types
+ *  (SLOT was one) and the server stores any value. */
+export type LayerType = string
 
 export type UserRole = "designer" | "developer"
 

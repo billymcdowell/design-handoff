@@ -16,6 +16,7 @@ import {
   listLibraryComponentsByKeys,
   getLibraryComponentByKey,
   listLibraryComponentVariants,
+  getLibraryComponentVariantSpecs,
   findComponentUsages,
 } from "@/lib/api"
 import { sortFramesByDateDesc, dedupeLatestFrames } from "@/lib/frame-utils"
@@ -224,6 +225,14 @@ export function useLibraryComponentVariants(componentId: string | undefined) {
     () => listLibraryComponentVariants(componentId!),
     `library-component-variants:${componentId}`,
     !!componentId,
+  )
+}
+
+export function useLibraryComponentVariantSpecs(variantId: string | undefined) {
+  return useAsync(
+    () => getLibraryComponentVariantSpecs(variantId!),
+    `library-component-variant-specs:${variantId}`,
+    !!variantId,
   )
 }
 

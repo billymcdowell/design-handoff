@@ -114,7 +114,9 @@ export async function deleteSection(id: string): Promise<boolean> {
 }
 
 // ─── Frames ─────────────────────────────────────────────────
-const frameExpand = "project.owner,section"
+/** The viewer shows the project's Figma link and owner. Lists leave it out:
+ *  every frame of a project would repeat the same project and owner. */
+const frameExpand = "project.owner"
 
 export async function getFrame(frameId: string): Promise<Frame | null> {
   try {
@@ -128,7 +130,6 @@ export async function getProjectFrames(projectId: string): Promise<Frame[]> {
   return pb.collection("frames").getFullList<Frame>({
     filter: projectFilter(projectId),
     sort: "-created",
-    expand: frameExpand,
     // The frame viewer loads this alongside getFramesByName; same path would autocancel.
     requestKey: null,
   })
@@ -393,6 +394,8 @@ export async function getLibraryComponentByKey(
   }
 }
 
+/** A component's variants without their layers and specs, which can be
+ *  megabytes each; see getLibraryComponentVariantSpecs. */
 export async function listLibraryComponentVariants(
   libraryComponentId: string,
 ): Promise<LibraryComponentVariantRecord[]> {
@@ -401,7 +404,21 @@ export async function listLibraryComponentVariants(
     .collection("library_component_variants")
     .getFullList<LibraryComponentVariantRecord>({
       filter: `library_component = "${escapeFilterValue(libraryComponentId)}"`,
+      fields:
+        "id,collectionId,collectionName,library_component,key,name,properties,figma_node_id,is_default,preview,width,height",
       sort: "name",
+      requestKey: null,
+    })
+}
+
+/** The layers and per-layer specs of one variant. */
+export async function getLibraryComponentVariantSpecs(
+  variantId: string,
+): Promise<Pick<LibraryComponentVariantRecord, "id" | "layers" | "layer_details">> {
+  return pb
+    .collection("library_component_variants")
+    .getOne<LibraryComponentVariantRecord>(variantId, {
+      fields: "id,layers,layer_details",
       requestKey: null,
     })
 }

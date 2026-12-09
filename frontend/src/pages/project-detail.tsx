@@ -6,6 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SearchInput } from "@/components/search-input"
 import { ProjectSectionsView } from "@/features/frames/components/project-sections"
 import { useProject, useLatestFramesByProject, useProjectSections } from "@/hooks/data"
+import { useRealtimeRefetch } from "@/hooks/use-realtime-refetch"
+import { projectFilter } from "@/lib/pb-filter"
 import { copyShareLink, projectShareUrl } from "@/lib/share"
 
 export default function ProjectDetailPage() {
@@ -27,7 +29,13 @@ export default function ProjectDetailPage() {
     refetchSections()
   }
 
-  const isLoading = framesLoading || sectionsLoading
+  // Show screens the plugin publishes, and changes made in other tabs.
+  const liveFilter = projectId ? projectFilter(projectId) : null
+  useRealtimeRefetch("frames", liveFilter, refetchFrames)
+  useRealtimeRefetch("sections", liveFilter, refetchSections)
+
+  // Skeletons only on first load; a refetch keeps the current cards.
+  const isLoading = (framesLoading && !frames) || (sectionsLoading && !sections)
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">

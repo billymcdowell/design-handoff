@@ -3,7 +3,6 @@ import type {
   ComponentVariantLayerDetail,
   Layer,
   LayerDetail,
-  LayerType,
 } from "./types"
 
 export type TransformedLayerDetail = {
@@ -143,7 +142,7 @@ export function transformVariantLayerInspect(
     updated: "",
     frame: "",
     name: layer.name,
-    type: layer.type as LayerType,
+    type: layer.type,
     x: layer.x,
     y: layer.y,
     width: layer.width,

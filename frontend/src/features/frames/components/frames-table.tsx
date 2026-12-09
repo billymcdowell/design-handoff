@@ -36,7 +36,6 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { updateFrame, deleteFrame } from "@/lib/api"
 import { frameImageSrc } from "@/lib/files"
-import { frameUploaderLabel } from "@/lib/frame-utils"
 import { copyShareLink, frameShareUrl } from "@/lib/share"
 import { cn } from "@/lib/utils"
 import { toast } from "@/lib/toast"
@@ -402,12 +401,7 @@ function FrameCardView({
             </a>
           )}
           <span className="truncate">
-            {[
-              frameUploaderLabel(frame),
-              format(new Date(frame.updated || frame.created), "MMM d, yyyy"),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {format(new Date(frame.updated || frame.created), "MMM d, yyyy")}
           </span>
         </span>
       </CardFooter>
