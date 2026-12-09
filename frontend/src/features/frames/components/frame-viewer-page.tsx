@@ -59,6 +59,8 @@ interface FrameViewerPageProps {
   projectId: string
   layerDetailsMap: Record<string, LayerDetailSummary>
   frameVersions: Frame[]
+  /** Reload `frameVersions` after one is deleted. */
+  onVersionsChange: () => void
   /** Latest frame of every screen, in project page order. */
   projectScreens: Frame[]
 }
@@ -220,6 +222,7 @@ export default function FrameViewerPage({
   projectId,
   layerDetailsMap,
   frameVersions,
+  onVersionsChange,
   projectScreens,
 }: FrameViewerPageProps) {
   const navigate = useNavigate()
@@ -529,8 +532,17 @@ export default function FrameViewerPage({
     if (success) {
       const deletedId = deleteVersionId
       setDeleteVersionId(null)
-      if (deletedId === frameId) navigate("/projects")
-      else window.location.reload()
+      onVersionsChange()
+      if (deletedId === frameId) {
+        // Stay on this screen: open the newest remaining version.
+        const remaining = frameVersions.find((v) => v.id !== deletedId)
+        navigate(
+          remaining
+            ? `/frame/${remaining.id}?projectId=${projectId}`
+            : `/projects/${projectId}`,
+          { replace: true },
+        )
+      }
     } else {
       setDeleteError("Failed to delete frame. Please try again.")
     }

@@ -17,7 +17,10 @@ export default function FrameViewerRoute() {
   // Links trimmed to /frame/{id} still know their project from the record.
   const projectId = searchParams.get("projectId") || frame?.project || ""
   const { data: layers = [] } = useLayers(frameId)
-  const { data: frameVersions = [] } = useFrameVersions(projectId, frame?.name)
+  const { data: frameVersions = [], refetch: refetchVersions } = useFrameVersions(
+    projectId,
+    frame?.name
+  )
   const { data: allFrames = [] } = useLatestFramesByProject(projectId)
   const { data: sections = [] } = useProjectSections(projectId)
   const { data: layerDetailsMap = {} } = useLayerPaddingMap(frameId)
@@ -32,6 +35,7 @@ export default function FrameViewerRoute() {
       projectId={projectId}
       layerDetailsMap={layerDetailsMap ?? {}}
       frameVersions={frameVersions ?? []}
+      onVersionsChange={refetchVersions}
       projectScreens={framesInProjectOrder(allFrames ?? [], sections ?? [])}
     />
   )
