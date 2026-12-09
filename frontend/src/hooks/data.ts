@@ -3,6 +3,7 @@ import {
   getUserProjects,
   getUserProjectById,
   getProjectFrames,
+  getProjectCoverFrame,
   getProjectSections,
   getFrame,
   getLayersByFrame,
@@ -113,6 +114,14 @@ export function useProject(projectId?: string) {
 
 export function useProjectFrames(projectId?: string) {
   return useAsync<Frame[]>(() => getProjectFrames(projectId!), `frames:${projectId}`, !!projectId)
+}
+
+export function useProjectCover(projectId: string, enabled = true) {
+  return useAsync<Frame | null>(
+    () => getProjectCoverFrame(projectId),
+    `project-cover:${projectId}`,
+    enabled
+  )
 }
 
 export function useFrame(frameId?: string) {

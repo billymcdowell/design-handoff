@@ -135,6 +135,19 @@ export async function getProjectFrames(projectId: string): Promise<Frame[]> {
   })
 }
 
+/** Newest published frame with an image — used as the project card cover. */
+export async function getProjectCoverFrame(projectId: string): Promise<Frame | null> {
+  const { items } = await pb.collection("frames").getList<Frame>(1, 1, {
+    filter: `${projectFilter(projectId)} && (image != "" || thumbnail != "")`,
+    sort: "-created",
+    fields: "id,collectionId,image,thumbnail",
+    skipTotal: true,
+    // One request per project card, all on the same path.
+    requestKey: null,
+  })
+  return items[0] ?? null
+}
+
 /** All versions of a screen (same project + name). */
 export async function getFramesByName(projectId: string, name: string): Promise<Frame[]> {
   return pb.collection("frames").getFullList<Frame>({

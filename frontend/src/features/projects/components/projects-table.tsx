@@ -31,7 +31,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { createUserProject, updateUserProject, deleteUserProject } from "@/lib/api"
-import { projectThumbnailSrc } from "@/lib/files"
+import { frameImageSrc, projectThumbnailSrc } from "@/lib/files"
+import { useProjectCover } from "@/hooks/data"
+import { cn } from "@/lib/utils"
 import { copyShareLink, projectShareUrl } from "@/lib/share"
 import { toast } from "@/lib/toast"
 import type { Project } from "@/lib/types"
@@ -130,7 +132,10 @@ function ProjectCard({
   onEdit: () => void
   onDelete: () => void
 }) {
-  const thumb = projectThumbnailSrc(project)
+  const ownThumb = projectThumbnailSrc(project)
+  // Projects published from Figma have no thumbnail; show their newest screen.
+  const { data: cover } = useProjectCover(project.id, !ownThumb)
+  const thumb = ownThumb ?? (cover ? frameImageSrc(cover, { preview: true }) : undefined)
   return (
     <Card className="group overflow-hidden pt-0">
       <Link to={`/projects/${project.id}`} className="block">
@@ -140,7 +145,7 @@ function ProjectCard({
               src={thumb}
               alt={project.name}
               loading="lazy"
-              className="h-full w-full object-cover"
+              className={cn("h-full w-full object-cover", !ownThumb && "object-top")}
             />
           ) : (
             <FolderOpen className="text-muted-foreground size-10" />
