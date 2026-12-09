@@ -308,7 +308,7 @@ function FrameCardView({
           <img
             src={frameImageSrc(frame)}
             alt={frame.name}
-            className="pointer-events-none h-full w-full object-cover"
+            className="pointer-events-none h-full w-full object-cover object-top"
             draggable={false}
           />
         ) : (
@@ -423,7 +423,7 @@ export function FrameDragPreview({ frame, count }: { frame: Frame; count: number
           <img
             src={frameImageSrc(frame)}
             alt=""
-            className="h-full w-full object-cover"
+            className="h-full w-full object-cover object-top"
             draggable={false}
           />
         ) : (
