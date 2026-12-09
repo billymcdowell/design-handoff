@@ -87,9 +87,9 @@ with the same email for that relation.
 | `name` | text | required — **version-group key** |
 | `width` | number | optional |
 | `height` | number | optional |
-| `thumbnail` | file | optional |
+| `thumbnail` | file | optional — thumbs `800x0` |
 | `thumbnail_url` | url | optional |
-| `image` | file | optional — main frame render |
+| `image` | file | optional — main frame render; thumbs `800x0` (card previews request `?thumb=800x0`) |
 | `image_url` | url | optional external fallback |
 | `figma_url` | url | optional deep link |
 | `page_name` | text | optional — Figma page the screen was published from |

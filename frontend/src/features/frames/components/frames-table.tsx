@@ -306,7 +306,7 @@ function FrameCardView({
       >
         {frame.image || frame.image_url || frame.thumbnail || frame.thumbnail_url ? (
           <img
-            src={frameImageSrc(frame)}
+            src={frameImageSrc(frame, { preview: true })}
             alt={frame.name}
             className="pointer-events-none h-full w-full object-cover object-top"
             draggable={false}
@@ -421,7 +421,7 @@ export function FrameDragPreview({ frame, count }: { frame: Frame; count: number
       <div className="bg-muted relative aspect-video overflow-hidden">
         {frame.image || frame.image_url || frame.thumbnail || frame.thumbnail_url ? (
           <img
-            src={frameImageSrc(frame)}
+            src={frameImageSrc(frame, { preview: true })}
             alt=""
             className="h-full w-full object-cover object-top"
             draggable={false}
