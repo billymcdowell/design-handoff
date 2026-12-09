@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   Box,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   Layers as LayersIcon,
@@ -49,7 +51,7 @@ import { useLibraryComponents } from "@/hooks/data"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { Frame, Layer } from "@/lib/types"
 import { useAuth } from "@/providers/auth-provider"
-import { cn } from "@/lib/utils"
+import { cn, isEditableTarget } from "@/lib/utils"
 
 interface FrameViewerPageProps {
   frame: Frame & { layers: Layer[] }
@@ -57,7 +59,8 @@ interface FrameViewerPageProps {
   projectId: string
   layerDetailsMap: Record<string, LayerDetailSummary>
   frameVersions: Frame[]
-  allFrames: Frame[]
+  /** Latest frame of every screen, in project page order. */
+  projectScreens: Frame[]
 }
 
 type RightRailTab = "inspect" | "components"
@@ -65,6 +68,9 @@ type RightRailTab = "inspect" | "components"
 const ZOOM_MIN = 0.05
 const ZOOM_MAX = 5
 const ZOOM_STEP = 0.05
+/** Widgets that use ←/→ themselves, so screen navigation leaves them alone. */
+const ARROW_KEY_WIDGETS =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]'
 /** Canvas inset kept around the frame (matches the canvas `p-8`). */
 const CANVAS_PADDING = 64
 
@@ -214,6 +220,7 @@ export default function FrameViewerPage({
   projectId,
   layerDetailsMap,
   frameVersions,
+  projectScreens,
 }: FrameViewerPageProps) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -293,6 +300,36 @@ export default function FrameViewerPage({
   }, [allLayers, layerSearch])
 
   const isOlderVersion = frameVersions.length > 1 && frameVersions[0]?.id !== frameId
+
+  const screenIndex = projectScreens.findIndex((f) => f.name === frame.name)
+  const prevScreen = screenIndex > 0 ? projectScreens[screenIndex - 1] : null
+  const nextScreen =
+    screenIndex >= 0 && screenIndex < projectScreens.length - 1
+      ? projectScreens[screenIndex + 1]
+      : null
+
+  const goToScreen = useCallback(
+    (screen: Frame | null) => {
+      if (screen) navigate(`/frame/${screen.id}?projectId=${projectId}`)
+    },
+    [navigate, projectId],
+  )
+
+  // ← / → step through the project's screens, unless a field, menu or tab list
+  // is using the arrows.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+      if (isEditableTarget(e.target)) return
+      if (e.target instanceof HTMLElement && e.target.closest(ARROW_KEY_WIDGETS)) {
+        return
+      }
+      goToScreen(e.key === "ArrowLeft" ? prevScreen : nextScreen)
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [goToScreen, prevScreen, nextScreen])
 
   const clearComponentQuery = useCallback(() => {
     if (!searchParams.has("component")) return
@@ -536,6 +573,34 @@ export default function FrameViewerPage({
             </span>
           )}
         </div>
+
+        {!isMobile && projectScreens.length > 1 && screenIndex >= 0 && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous screen"
+              title="Previous screen (←)"
+              disabled={!prevScreen}
+              onClick={() => goToScreen(prevScreen)}
+            >
+              <ChevronLeft className="size-4" />
+            </Button>
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {screenIndex + 1} / {projectScreens.length}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next screen"
+              title="Next screen (→)"
+              disabled={!nextScreen}
+              onClick={() => goToScreen(nextScreen)}
+            >
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        )}
 
         {/* Phones get icon-only actions so the frame name keeps its room. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">

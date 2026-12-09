@@ -6,7 +6,9 @@ import {
   useFrameVersions,
   useLatestFramesByProject,
   useLayerPaddingMap,
+  useProjectSections,
 } from "@/hooks/data"
+import { framesInProjectOrder } from "@/lib/frame-utils"
 
 export default function FrameViewerRoute() {
   const { frameId } = useParams<{ frameId: string }>()
@@ -17,6 +19,7 @@ export default function FrameViewerRoute() {
   const { data: layers = [] } = useLayers(frameId)
   const { data: frameVersions = [] } = useFrameVersions(projectId, frame?.name)
   const { data: allFrames = [] } = useLatestFramesByProject(projectId)
+  const { data: sections = [] } = useProjectSections(projectId)
   const layerIds = (layers ?? []).map((l) => l.id)
   const { data: layerDetailsMap = {} } = useLayerPaddingMap(layerIds)
 
@@ -30,7 +33,7 @@ export default function FrameViewerRoute() {
       projectId={projectId}
       layerDetailsMap={layerDetailsMap ?? {}}
       frameVersions={frameVersions ?? []}
-      allFrames={allFrames ?? []}
+      projectScreens={framesInProjectOrder(allFrames ?? [], sections ?? [])}
     />
   )
 }

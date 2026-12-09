@@ -1,4 +1,4 @@
-import type { Frame, User } from "./types"
+import type { Frame, Section, User } from "./types"
 
 /** Display name for a PocketBase user (name, else email). */
 export function userDisplayName(user: User | null | undefined): string | null {
@@ -44,4 +44,13 @@ export function dedupeLatestFrames(frames: Frame[]): Frame[] {
 
 export function isViewingOlderVersion(frameId: string, versions: Frame[]): boolean {
   return versions.length > 1 && versions[0]?.id !== frameId
+}
+
+/** Latest frames in the order the project page shows them: by section, then ungrouped. */
+export function framesInProjectOrder(frames: Frame[], sections: Section[]): Frame[] {
+  const sectionIds = new Set(sections.map((s) => s.id))
+  return [
+    ...sections.flatMap((section) => frames.filter((f) => f.section === section.id)),
+    ...frames.filter((f) => !f.section || !sectionIds.has(f.section)),
+  ]
 }
