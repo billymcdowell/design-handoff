@@ -26,6 +26,8 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 
+const NO_COMPONENTS: LibraryComponent[] = []
+
 function formatWhen(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime()) || d.getTime() === 0) return "Unknown"
@@ -67,7 +69,7 @@ export default function ComponentsPage() {
     () => [...data.history].reverse().slice(0, 20),
     [data.history],
   )
-  const list = components ?? []
+  const list = components ?? NO_COMPONENTS
 
   const { pageGroups, hiddenComponents } = useMemo(() => {
     const hidden: LibraryComponent[] = []

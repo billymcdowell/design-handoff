@@ -45,11 +45,12 @@ export function CommandPalette() {
     return () => document.removeEventListener("keydown", down)
   }, [])
 
+  const searching = !!query && pb.authStore.isValid
+  const visibleResults = searching ? results : []
+
   useEffect(() => {
-    if (!query || !pb.authStore.isValid) {
-      setResults([])
-      return
-    }
+    if (!searching) return
+    let active = true
     const t = setTimeout(async () => {
       try {
         const q = escapeFilterValue(query)
@@ -70,6 +71,7 @@ export function CommandPalette() {
           seen.add(key)
           return true
         })
+        if (!active) return
         setResults([
           ...projects.items.map((p) => ({ type: "project" as const, id: p.id, name: p.name })),
           ...latestFrames.slice(0, FRAME_RESULTS).map((f) => ({
@@ -81,11 +83,14 @@ export function CommandPalette() {
           })),
         ])
       } catch {
-        setResults([])
+        if (active) setResults([])
       }
     }, 200)
-    return () => clearTimeout(t)
-  }, [query])
+    return () => {
+      active = false
+      clearTimeout(t)
+    }
+  }, [query, searching])
 
   const go = (r: Result) => {
     setOpen(false)
@@ -114,9 +119,9 @@ export function CommandPalette() {
           />
           <CommandList>
             <CommandEmpty>{query ? "No results." : "Type to search…"}</CommandEmpty>
-            {results.some((r) => r.type === "project") && (
+            {visibleResults.some((r) => r.type === "project") && (
               <CommandGroup heading="Projects">
-                {results
+                {visibleResults
                   .filter((r) => r.type === "project")
                   .map((r) => (
                     <CommandItem key={`project-${r.id}`} value={`project-${r.id}`} onSelect={() => go(r)}>
@@ -126,9 +131,9 @@ export function CommandPalette() {
                   ))}
               </CommandGroup>
             )}
-            {results.some((r) => r.type === "frame") && (
+            {visibleResults.some((r) => r.type === "frame") && (
               <CommandGroup heading="Frames">
-                {results
+                {visibleResults
                   .filter((r) => r.type === "frame")
                   .map((r) => (
                     <CommandItem key={`frame-${r.id}`} value={`frame-${r.id}`} onSelect={() => go(r)}>

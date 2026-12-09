@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { useOutletContext, useSearchParams } from "react-router"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -15,19 +15,21 @@ export default function ProjectsPage() {
   const { data: projects, isLoading, refetch } = useOutletContext<AppLayoutContext>()
   const { canManage } = useAuth()
   const [query, setQuery] = useState("")
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createClicked, setCreateClicked] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
 
-  // Open the create dialog when arriving via /projects?create=1 (sidebar link).
-  useEffect(() => {
-    if (!canManage) return
-    if (searchParams.get("create") === "1") {
-      setCreateOpen(true)
+  // The sidebar's "New project" link arrives as /projects?create=1. The
+  // parameter keeps the dialog open and is removed when it closes.
+  const createRequested = canManage && searchParams.get("create") === "1"
+  const createOpen = createClicked || createRequested
+  const setCreateOpen = (open: boolean) => {
+    setCreateClicked(open)
+    if (!open && searchParams.has("create")) {
       const next = new URLSearchParams(searchParams)
       next.delete("create")
       setSearchParams(next, { replace: true })
     }
-  }, [searchParams, setSearchParams, canManage])
+  }
 
   const filtered = useMemo(() => {
     const list = projects ?? []

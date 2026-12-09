@@ -448,16 +448,19 @@ function FrameEditDialog({
   onOpenChange: (v: boolean) => void
   onSaved: () => void
 }) {
-  const [name, setName] = useState("")
-  const [figmaUrl, setFigmaUrl] = useState("")
+  const [name, setName] = useState(frame?.name ?? "")
+  const [figmaUrl, setFigmaUrl] = useState(frame?.figma_url ?? "")
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
+  // Reset the fields when the dialog opens for a frame.
+  const [editing, setEditing] = useState(frame)
+  if (frame !== editing) {
+    setEditing(frame)
     if (frame) {
       setName(frame.name)
       setFigmaUrl(frame.figma_url ?? "")
     }
-  }, [frame])
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()

@@ -254,7 +254,6 @@ export default function FrameViewerPage({
   const [mobileComponentsOpen, setMobileComponentsOpen] = useState(false)
 
   const canvasRef = useRef<HTMLDivElement>(null)
-  const appliedComponentQuery = useRef<string | null>(null)
   const highlightMaskId = `component-hl-${frameId}`
   const dragState = useRef<{ active: boolean; startX: number; startY: number; moved: boolean }>({
     active: false,
@@ -285,28 +284,26 @@ export default function FrameViewerPage({
     [allLayers, layerDetailsMap, libraryComponents],
   )
 
+  // Deep link: ?component=KEY opens the Components tab once per key and
+  // highlights the component when the screen's usages have loaded.
+  const componentQuery = searchParams.get("component")
+  const [appliedComponentQuery, setAppliedComponentQuery] = useState<string | null>(null)
+  if (componentQuery && componentQuery !== appliedComponentQuery) {
+    setAppliedComponentQuery(componentQuery)
+    setRightRailTab("components")
+    if (isMobile) setMobileComponentsOpen(true)
+  }
+  const queryGroupKey = componentQuery
+    ? (componentUsages.find((u) => u.catalogKey === componentQuery || u.groupKey === componentQuery)
+        ?.groupKey ?? null)
+    : null
+  const activeGroupKey = highlightedGroupKey ?? queryGroupKey
+
   const highlightedLayerIds = useMemo(() => {
-    if (!highlightedGroupKey) return null
-    const usage = componentUsages.find((u) => u.groupKey === highlightedGroupKey)
+    if (!activeGroupKey) return null
+    const usage = componentUsages.find((u) => u.groupKey === activeGroupKey)
     return usage ? new Set(usage.layerIds) : null
-  }, [highlightedGroupKey, componentUsages])
-
-  // Deep link: ?component=KEY → Components tab + highlight (highlight waits for usages)
-  useEffect(() => {
-    const key = searchParams.get("component")
-    if (!key) return
-
-    if (appliedComponentQuery.current !== key) {
-      appliedComponentQuery.current = key
-      setRightRailTab("components")
-      if (isMobile) setMobileComponentsOpen(true)
-    }
-
-    const match =
-      componentUsages.find((u) => u.catalogKey === key || u.groupKey === key) ??
-      null
-    if (match) setHighlightedGroupKey(match.groupKey)
-  }, [searchParams, componentUsages, isMobile])
+  }, [activeGroupKey, componentUsages])
 
   const visibleLayers = useMemo(() => {
     if (!layerSearch.trim()) return allLayers
@@ -385,7 +382,7 @@ export default function FrameViewerPage({
         const next = new URLSearchParams(searchParams)
         next.set("component", usage.catalogKey)
         setSearchParams(next, { replace: true })
-        appliedComponentQuery.current = usage.catalogKey
+        setAppliedComponentQuery(usage.catalogKey)
       }
     },
     [clearComponentQuery, searchParams, setSearchParams],
@@ -424,36 +421,34 @@ export default function FrameViewerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per frame, not when zoomToFit changes
   }, [baseWidth, baseHeight, frameId])
 
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() =>
+      setCanvasSize({ width: el.clientWidth, height: el.clientHeight }),
+    )
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   // How far the frame may pan before an edge leaves the canvas. Panning is
   // available whenever the zoomed frame overflows, so tall frames can be
-  // explored below 100%.
-  const panLimits = useCallback(() => {
-    const el = canvasRef.current
-    if (!el) return { x: 0, y: 0 }
-    return {
-      x: Math.max(0, (baseWidth * zoom - (el.clientWidth - CANVAS_PADDING)) / 2),
-      y: Math.max(0, (baseHeight * zoom - (el.clientHeight - CANVAS_PADDING)) / 2),
-    }
-  }, [baseWidth, baseHeight, zoom])
-
-  const frameOverflows = useCallback(() => {
-    const limits = panLimits()
-    return limits.x > 0 || limits.y > 0
-  }, [panLimits])
+  // explored below 100%. The pan is clamped as it's drawn, which keeps the
+  // frame in view after zooming out or resizing, and recentres it once it fits.
+  const panLimitX = Math.max(0, (baseWidth * zoom - (canvasSize.width - CANVAS_PADDING)) / 2)
+  const panLimitY = Math.max(0, (baseHeight * zoom - (canvasSize.height - CANVAS_PADDING)) / 2)
+  const viewPanX = clamp(panX, -panLimitX, panLimitX)
+  const viewPanY = clamp(panY, -panLimitY, panLimitY)
+  const frameOverflows = panLimitX > 0 || panLimitY > 0
 
   const panBy = useCallback(
     (dx: number, dy: number) => {
-      const limits = panLimits()
-      setPanX((p) => clamp(p + dx, -limits.x, limits.x))
-      setPanY((p) => clamp(p + dy, -limits.y, limits.y))
+      setPanX((p) => clamp(clamp(p, -panLimitX, panLimitX) + dx, -panLimitX, panLimitX))
+      setPanY((p) => clamp(clamp(p, -panLimitY, panLimitY) + dy, -panLimitY, panLimitY))
     },
-    [panLimits],
+    [panLimitX, panLimitY],
   )
-
-  // Keep the frame in view when zooming out; recenters once it fits again.
-  useEffect(() => {
-    panBy(0, 0)
-  }, [panBy])
 
   const handleZoomIn = useCallback(
     () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100)),
@@ -563,7 +558,7 @@ export default function FrameViewerPage({
 
   // Right-button drag to pan (only when zoomed in).
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 2 && frameOverflows()) {
+    if (e.button === 2 && frameOverflows) {
       dragState.current = { active: true, startX: e.clientX, startY: e.clientY, moved: false }
     }
   }
@@ -604,19 +599,19 @@ export default function FrameViewerPage({
         const pointerY = e.clientY - rect.top
         const originX = (w: number) => (el.clientWidth - w) / 2
         const originY = (h: number) => (el.clientHeight - h) / 2
-        const frameX = (pointerX - originX(baseWidth * zoom) - panX) / zoom
-        const frameY = (pointerY - originY(baseHeight * zoom) - panY) / zoom
+        const frameX = (pointerX - originX(baseWidth * zoom) - viewPanX) / zoom
+        const frameY = (pointerY - originY(baseHeight * zoom) - viewPanY) / zoom
         setZoom(next)
         setPanX(pointerX - originX(baseWidth * next) - frameX * next)
         setPanY(pointerY - originY(baseHeight * next) - frameY * next)
         return
       }
-      if (frameOverflows()) {
+      if (frameOverflows) {
         e.preventDefault()
         panBy(-e.deltaX, -e.deltaY)
       }
     },
-    [frameOverflows, panBy, zoom, panX, panY, baseWidth, baseHeight]
+    [frameOverflows, panBy, zoom, viewPanX, viewPanY, baseWidth, baseHeight]
   )
 
   useEffect(() => {
@@ -928,7 +923,7 @@ export default function FrameViewerPage({
                   style={{
                     width: baseWidth,
                     height: baseHeight,
-                    transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
+                    transform: `translate(${viewPanX}px, ${viewPanY}px) scale(${zoom})`,
                     transformOrigin: "top left",
                   }}
                   onClick={handleOverlayClick}
@@ -1075,7 +1070,7 @@ export default function FrameViewerPage({
                 <ScrollArea className="h-full">
                   <FrameComponentsPanel
                     usages={componentUsages}
-                    selectedGroupKey={highlightedGroupKey}
+                    selectedGroupKey={activeGroupKey}
                     onSelect={handleComponentUsageSelect}
                   />
                 </ScrollArea>
@@ -1111,7 +1106,7 @@ export default function FrameViewerPage({
             <div className="min-h-0 flex-1 overflow-auto">
               <FrameComponentsPanel
                 usages={componentUsages}
-                selectedGroupKey={highlightedGroupKey}
+                selectedGroupKey={activeGroupKey}
                 onSelect={handleComponentUsageSelect}
               />
             </div>
