@@ -503,12 +503,36 @@ export default function FrameViewerPage({
 
   const handleWheel = useCallback(
     (e: WheelEvent) => {
+      const el = canvasRef.current
+      // Trackpad pinch arrives as ctrl+wheel: zoom the canvas around the
+      // pointer instead of zooming the whole page.
+      if (el && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault()
+        const next = clamp(
+          Math.round(zoom * Math.pow(2, -e.deltaY / 300) * 100) / 100,
+          ZOOM_MIN,
+          ZOOM_MAX,
+        )
+        if (next === zoom) return
+        // Frame origin sits centred in the padded canvas, shifted by the pan.
+        const rect = el.getBoundingClientRect()
+        const pointerX = e.clientX - rect.left
+        const pointerY = e.clientY - rect.top
+        const originX = (w: number) => (el.clientWidth - w) / 2
+        const originY = (h: number) => (el.clientHeight - h) / 2
+        const frameX = (pointerX - originX(baseWidth * zoom) - panX) / zoom
+        const frameY = (pointerY - originY(baseHeight * zoom) - panY) / zoom
+        setZoom(next)
+        setPanX(pointerX - originX(baseWidth * next) - frameX * next)
+        setPanY(pointerY - originY(baseHeight * next) - frameY * next)
+        return
+      }
       if (frameOverflows()) {
         e.preventDefault()
         panBy(-e.deltaX, -e.deltaY)
       }
     },
-    [frameOverflows, panBy]
+    [frameOverflows, panBy, zoom, panX, panY, baseWidth, baseHeight]
   )
 
   useEffect(() => {
