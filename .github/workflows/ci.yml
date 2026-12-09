@@ -13,7 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # API rule tests: migrations and hooks against a throwaway PocketBase.
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The version the Dockerfile pins, checked against the release checksums.
+      - run: npm run fetch-pocketbase
+      - run: npm test
+
+  packages:
     strategy:
       fail-fast: false
       matrix:
@@ -35,4 +50,33 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
+        if: matrix.package != 'mcp'
+      # Each package's server tests use backend/pocketbase; without it they skip.
+      - run: sh ../backend/scripts/fetch-pocketbase.sh
+      - run: npm test
       - run: npm run build
+
+  # Builds the image and checks that it starts, passes its health check and
+  # runs PocketBase as the non-root user.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t design-handoff:ci .
+      - name: Start the container and wait for it to be healthy
+        run: |
+          docker run -d --name dh -p 8090:8090 design-handoff:ci
+          status=starting
+          for _ in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' dh)
+            [ "$status" = healthy ] && break
+            sleep 2
+          done
+          docker logs dh
+          echo "health: $status"
+          [ "$status" = healthy ]
+          uid=$(docker top dh -eo uid,comm | awk '$2 == "pocketbase" { print $1 }')
+          echo "pocketbase runs as uid $uid"
+          [ "$uid" = 1000 ]
+          curl -fsS http://localhost:8090/api/health
