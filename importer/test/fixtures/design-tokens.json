@@ -1,0 +1,15 @@
+{
+  "colors": {
+    "brand-primary": { "value": "rgba(10, 132, 255, 1)" },
+    "surface": { "value": "#ffffff" }
+  },
+  "spacing": {
+    "space-sm": { "value": 8 },
+    "space-md": { "value": 16 }
+  },
+  "text_styles": {
+    "heading-1": {
+      "value": { "font": { "family": "Inter", "size": 32, "weight": 700 }, "line_height": 40, "letter_spacing": 0 }
+    }
+  }
+}

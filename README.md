@@ -7,6 +7,7 @@ Self-hostable design handoff tool: sync Figma frames into PocketBase, then inspe
 | `backend/` | PocketBase (API, auth, file storage, schema) |
 | `frontend/` | React SPA (viewer) — built into PocketBase `pb_public` |
 | `plugin/` | Figma plugin (publisher) |
+| `importer/` | CLI that imports Zeplin projects (screens, versions, layers, tokens); see [`importer/README.md`](importer/README.md) |
 
 ---
 
