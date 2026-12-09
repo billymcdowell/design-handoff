@@ -24,6 +24,20 @@ onBootstrap((e) => {
       /* collection missing on a partial install */
     }
   }
+  // File tokens last 3 minutes by default. The web app adds the token to
+  // every image URL, so a short token would make images download again every
+  // few minutes. Give them an hour unless an admin already set a longer time.
+  if (isPrivate) {
+    try {
+      const users = changed.users || $app.findCollectionByNameOrId("users")
+      if (users.fileToken.duration < config.FILE_TOKEN_SECONDS) {
+        users.fileToken.duration = config.FILE_TOKEN_SECONDS
+        changed.users = users
+      }
+    } catch (_) {
+      /* users collection missing on a partial install */
+    }
+  }
   for (const name of Object.keys(changed)) {
     $app.save(changed[name])
   }

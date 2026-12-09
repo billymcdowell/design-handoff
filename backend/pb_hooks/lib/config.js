@@ -26,6 +26,8 @@ module.exports = {
   backupKeep() {
     return Math.max(1, int("DH_BACKUP_KEEP", 7))
   },
+  /** Shortest file-token lifetime when DH_PRIVATE_FILES is on. */
+  FILE_TOKEN_SECONDS: 3600,
   /** File fields that DH_PRIVATE_FILES protects. */
   FILE_FIELDS: [
     ["frames", "image"],

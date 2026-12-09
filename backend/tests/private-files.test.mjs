@@ -30,6 +30,10 @@ test("DH_PRIVATE_FILES makes images need a file token", async () => {
   const fileToken = await server.api("/api/files/token", { method: "POST", token: designer.token })
   assert.equal(fileToken.status, 200)
   assert.equal((await fetch(`${url}?token=${fileToken.body.token}`)).status, 200)
+
+  // The token lasts an hour, so image URLs don't change every few minutes.
+  const payload = JSON.parse(Buffer.from(fileToken.body.token.split(".")[1], "base64url").toString())
+  assert.ok(payload.exp - Date.now() / 1000 > 3500)
 })
 
 test("DH_BACKUP_CRON schedules backups", async () => {

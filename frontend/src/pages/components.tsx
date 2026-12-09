@@ -298,7 +298,7 @@ function HistoryItem({ entry }: { entry: ComponentLibraryHistoryEntry }) {
 }
 
 function ComponentCard({ component }: { component: LibraryComponent }) {
-  const preview = libraryComponentPreviewSrc(component)
+  const preview = libraryComponentPreviewSrc(component, { preview: true })
   const variantCount = component.variants?.length ?? 0
   const tokenCount = component.tokens_used?.length ?? 0
 
