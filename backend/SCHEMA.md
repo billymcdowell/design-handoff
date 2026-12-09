@@ -68,7 +68,7 @@ with the same email for that relation.
 | `thumbnail` | file | optional, 1 image |
 | `thumbnail_url` | url | optional external fallback |
 | `figma_file_url` | url | optional |
-| `frame_count` | number (int) | denormalized count, default 0 |
+| `frame_count` | number (int) | number of screens (distinct frame names), kept by `pb_hooks` on frame create/delete |
 
 ### 2. `sections` — optional groupings of screens within a project
 

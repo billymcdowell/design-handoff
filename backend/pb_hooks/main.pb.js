@@ -67,6 +67,18 @@ cronAdd("cleanup_oauth_sessions", "* * * * *", () => {
   }
 })
 
+// projects.frame_count counts screens, not versions, and follows deletes. The
+// plugin still bumps it on publish; these hooks correct it as frames land.
+onRecordAfterCreateSuccess((e) => {
+  require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
+  e.next()
+}, "frames")
+
+onRecordAfterDeleteSuccess((e) => {
+  require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
+  e.next()
+}, "frames")
+
 // Serve the Vite build from pb_public. The second arg enables index.html
 // fallback so React Router client routes (e.g. /projects/:id, /oauth/callback)
 // work on refresh.
