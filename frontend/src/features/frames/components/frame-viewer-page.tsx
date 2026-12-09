@@ -525,7 +525,7 @@ export default function FrameViewerPage({
         >
           <ArrowLeft className="size-4" />
         </Button>
-        <LayersIcon className="text-muted-foreground size-4" />
+        {!isMobile && <LayersIcon className="text-muted-foreground size-4" />}
         <div className="min-w-0">
           <span className="block truncate text-sm font-medium">{frame.name}</span>
           {(frame.page_name || uploaderLabel) && (
@@ -537,35 +537,38 @@ export default function FrameViewerPage({
           )}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        {/* Phones get icon-only actions so the frame name keeps its room. */}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {openInFigmaUrl && (
             <Button
               variant="outline"
-              size="sm"
+              size={isMobile ? "icon-sm" : "sm"}
+              aria-label={isMobile ? "Open in Figma" : undefined}
               render={
                 <a href={openInFigmaUrl} target="_blank" rel="noopener noreferrer" />
               }
             >
               <ExternalLink className="size-4" />
-              Figma
+              {!isMobile && "Figma"}
             </Button>
           )}
           <Button
             variant="outline"
-            size="sm"
+            size={isMobile ? "icon-sm" : "sm"}
+            aria-label={isMobile ? "Feedback" : undefined}
             onClick={() => setFeedbackOpen(true)}
           >
             <MessageSquarePlus className="size-4" />
-            Feedback
+            {!isMobile && "Feedback"}
           </Button>
           {isMobile && (
             <Button
               variant="outline"
               size="sm"
+              aria-label="Components"
               onClick={() => setMobileComponentsOpen(true)}
             >
               <Box className="size-4" />
-              Components
               {componentUsages.length > 0 && (
                 <Badge variant="secondary" className="ml-1 text-[10px]">
                   {componentUsages.length}
@@ -575,25 +578,33 @@ export default function FrameViewerPage({
           )}
           <Button
             variant="outline"
-            size="sm"
+            size={isMobile ? "icon-sm" : "sm"}
+            aria-label={isMobile ? "Share" : undefined}
             onClick={() => void copyShareLink(frameShareUrl(frameId, projectId))}
           >
             <Link2 className="size-4" />
-            Share
+            {!isMobile && "Share"}
           </Button>
           {frameVersions.length > 1 && (
-            <Button variant="outline" size="sm" onClick={() => setShowVersionTimeline((v) => !v)}>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={isMobile ? `Versions (${frameVersions.length})` : undefined}
+              onClick={() => setShowVersionTimeline((v) => !v)}
+            >
               <Clock className="size-4" />
-              Versions ({frameVersions.length})
+              {isMobile ? frameVersions.length : `Versions (${frameVersions.length})`}
             </Button>
           )}
           <div className="flex items-center gap-1">
             <Button variant="outline" size="icon" onClick={handleZoomOut} aria-label="Zoom out">
               <Minus className="size-4" />
             </Button>
-            <span className="w-12 text-center font-mono text-xs tabular-nums">
-              {Math.round(zoom * 100)}%
-            </span>
+            {!isMobile && (
+              <span className="w-12 text-center font-mono text-xs tabular-nums">
+                {Math.round(zoom * 100)}%
+              </span>
+            )}
             <Button variant="outline" size="icon" onClick={handleZoomIn} aria-label="Zoom in">
               <Plus className="size-4" />
             </Button>
