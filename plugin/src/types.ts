@@ -190,6 +190,8 @@ export interface UploadedFrameLink {
 export interface UploadProgress {
   current: number
   total: number
+  /** When this progress arrived (ms), for the time estimate. */
+  updatedAt?: number
   currentItemName: string
   status: UploadStatus
   apiCallCount?: number

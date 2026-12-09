@@ -1,18 +1,22 @@
 /// <reference types="@figma/plugin-typings" />
 
 // ─── Component library sync: local COMPONENT / COMPONENT_SET → PocketBase ───
+// Extraction runs in two steps so unchanged components cost no PNG exports:
+// 1. extractComponentStructure() reads layers, specs, tokens and a visual
+//    fingerprint, and hashes them;
+// 2. exportPreviews() renders PNGs only for components and variants whose
+//    hash differs from what the server has.
 
 import type { Layer, LayerDetail, TokenRef } from "../types"
-import {
-  isNodeVisibleInFrame,
-  nodeToLayer,
-  nodeToLayerDetail,
-} from "./cssEngine"
-import { getFoundationFileIdentity } from "./foundational"
+import { isNodeVisibleInFrame, nodeToLayer, nodeToLayerDetail } from "./cssEngine"
+import { fnv1aHex, stableStringify } from "./hash"
+import { getStyle, getVariable } from "./lookups"
 import { resolvePageName } from "./publish"
 
 const HISTORY_CAP = 50
 export const COMPONENT_LIBRARIES_DATA_VERSION = 1 as const
+/** Bump to force every component to re-sync when the hash inputs change. */
+const HASH_VERSION = "s2"
 
 export interface LibraryComponentVariant {
   key: string
@@ -55,7 +59,9 @@ export interface ExtractedLibraryComponentVariant {
   layers: ExtractedVariantLayer[]
   layer_details: Record<string, ExtractedVariantLayerDetail>
   content_hash: string
-  previewBytes: Uint8Array
+  node: ComponentNode
+  /** Set by exportPreviews() when the preview needs uploading. */
+  previewBytes?: Uint8Array
   previewFileName: string
 }
 
@@ -73,7 +79,6 @@ export interface ExtractedLibraryComponent {
   variantPayloads: ExtractedLibraryComponentVariant[]
   tokens_used: TokenRef[]
   content_hash: string
-  previewBytes: Uint8Array
   previewFileName: string
 }
 
@@ -130,32 +135,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value)
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`
-  }
-  const obj = value as Record<string, unknown>
-  const keys = Object.keys(obj).sort()
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`
-}
-
-function fnv1aHex(input: string | Uint8Array): string {
-  let hash = 0x811c9dc5
-  if (typeof input === "string") {
-    for (let i = 0; i < input.length; i++) {
-      hash ^= input.charCodeAt(i)
-      hash = Math.imul(hash, 0x01000193)
-    }
-  } else {
-    for (let i = 0; i < input.length; i++) {
-      hash ^= input[i]
-      hash = Math.imul(hash, 0x01000193)
-    }
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0")
-}
-
 function historyId(): string {
   return `clh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
@@ -194,103 +173,56 @@ export function normalizeComponentLibrariesData(
 
 async function resolveStyleRef(styleId: string | typeof figma.mixed): Promise<TokenRef | undefined> {
   if (!styleId || styleId === figma.mixed || typeof styleId !== "string") return undefined
-  try {
-    const style = await figma.getStyleByIdAsync(styleId)
-    if (!style) return undefined
-    return { id: style.id, name: style.name }
-  } catch {
-    return undefined
-  }
+  const style = await getStyle(styleId)
+  return style ? { id: style.id, name: style.name } : undefined
 }
 
-async function resolveVariableAlias(
-  alias: VariableAlias | undefined | null,
-): Promise<TokenRef | undefined> {
+async function resolveVariableAlias(alias: VariableAlias | undefined | null): Promise<TokenRef | undefined> {
   if (!alias || alias.type !== "VARIABLE_ALIAS" || !alias.id) return undefined
-  try {
-    const variable = await figma.variables.getVariableByIdAsync(alias.id)
-    if (!variable) return undefined
-    return { id: variable.id, name: variable.name }
-  } catch {
-    return undefined
-  }
+  const variable = await getVariable(alias.id)
+  return variable ? { id: variable.id, name: variable.name } : undefined
 }
 
 async function collectTokensUsed(root: SceneNode): Promise<TokenRef[]> {
   const byId = new Map<string, TokenRef>()
+  const pending: Array<Promise<TokenRef | undefined>> = []
 
-  const add = (ref: TokenRef | undefined) => {
-    if (ref) byId.set(ref.id, ref)
-  }
-
-  async function visit(node: SceneNode): Promise<void> {
-    if ("fillStyleId" in node) add(await resolveStyleRef(node.fillStyleId))
-    if ("strokeStyleId" in node) add(await resolveStyleRef(node.strokeStyleId))
-    if ("effectStyleId" in node) add(await resolveStyleRef(node.effectStyleId))
-    if ("gridStyleId" in node) add(await resolveStyleRef(node.gridStyleId))
-    if (node.type === "TEXT") {
-      add(await resolveStyleRef(node.textStyleId))
-    }
+  function visit(node: SceneNode) {
+    if ("fillStyleId" in node) pending.push(resolveStyleRef(node.fillStyleId))
+    if ("strokeStyleId" in node) pending.push(resolveStyleRef(node.strokeStyleId))
+    if ("effectStyleId" in node) pending.push(resolveStyleRef(node.effectStyleId))
+    if ("gridStyleId" in node) pending.push(resolveStyleRef(node.gridStyleId))
+    if (node.type === "TEXT") pending.push(resolveStyleRef(node.textStyleId))
 
     if ("boundVariables" in node && node.boundVariables) {
       for (const value of Object.values(node.boundVariables)) {
         if (!value) continue
-        if (Array.isArray(value)) {
-          for (const item of value) {
-            add(await resolveVariableAlias(item as VariableAlias))
+        for (const alias of Array.isArray(value) ? value : [value]) {
+          pending.push(resolveVariableAlias(alias as VariableAlias))
+        }
+      }
+    }
+    for (const key of ["fills", "strokes"] as const) {
+      if (key in node) {
+        const paints = (node as GeometryMixin)[key]
+        if (!Array.isArray(paints)) continue
+        for (const paint of paints) {
+          if (paint && typeof paint === "object" && "boundVariables" in paint) {
+            pending.push(resolveVariableAlias((paint as SolidPaint).boundVariables?.color))
           }
-        } else {
-          add(await resolveVariableAlias(value as VariableAlias))
         }
       }
     }
-
-    if ("fills" in node && Array.isArray(node.fills)) {
-      for (const paint of node.fills) {
-        if (paint && typeof paint === "object" && "boundVariables" in paint) {
-          const color = (paint as SolidPaint).boundVariables?.color
-          add(await resolveVariableAlias(color))
-        }
-      }
-    }
-    if ("strokes" in node && Array.isArray(node.strokes)) {
-      for (const paint of node.strokes) {
-        if (paint && typeof paint === "object" && "boundVariables" in paint) {
-          const color = (paint as SolidPaint).boundVariables?.color
-          add(await resolveVariableAlias(color))
-        }
-      }
-    }
-
     if ("children" in node) {
-      for (const child of node.children) {
-        await visit(child)
-      }
+      for (const child of node.children) visit(child)
     }
   }
 
-  await visit(root)
+  visit(root)
+  for (const ref of await Promise.all(pending)) {
+    if (ref) byId.set(ref.id, ref)
+  }
   return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name))
-}
-
-async function walkPages(
-  visit: (node: SceneNode, pageName: string) => void,
-): Promise<void> {
-  // manifest.json uses documentAccess: "dynamic-page" — pages must be loaded
-  // before reading `.children`.
-  await figma.loadAllPagesAsync()
-  for (const page of figma.root.children) {
-    if (page.type !== "PAGE") continue
-    const pageName = page.name
-    const stack: SceneNode[] = [...page.children]
-    while (stack.length > 0) {
-      const node = stack.pop()!
-      visit(node, pageName)
-      if ("children" in node) {
-        for (const child of node.children) stack.push(child)
-      }
-    }
-  }
 }
 
 export interface LibraryRootEntry {
@@ -300,25 +232,17 @@ export interface LibraryRootEntry {
 
 /** Top-level library entries: COMPONENT_SETs and standalone COMPONENTs. */
 export async function findLibraryRoots(): Promise<LibraryRootEntry[]> {
+  // manifest.json uses documentAccess: "dynamic-page", so pages must be
+  // loaded before searching them.
+  await figma.loadAllPagesAsync()
+  // eslint-disable-next-line @figma/figma-plugins/dynamic-page-find-method-advice -- pages are loaded just above
+  const nodes = figma.root.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })
   const roots: LibraryRootEntry[] = []
-  await walkPages((node, pageName) => {
-    if (node.type === "COMPONENT_SET") {
-      roots.push({ node, pageName })
-    } else if (node.type === "COMPONENT") {
-      const parent = node.parent
-      if (!parent || parent.type !== "COMPONENT_SET") {
-        roots.push({ node, pageName })
-      }
-    }
-  })
+  for (const node of nodes) {
+    if (node.type === "COMPONENT" && node.parent?.type === "COMPONENT_SET") continue
+    roots.push({ node, pageName: resolvePageName(node) || "" })
+  }
   return roots
-}
-
-async function exportPreview(node: SceneNode): Promise<Uint8Array> {
-  return node.exportAsync({
-    format: "PNG",
-    constraint: { type: "SCALE", value: 2 },
-  })
 }
 
 function variantPropertiesOf(component: ComponentNode): Record<string, string> {
@@ -382,64 +306,61 @@ async function collectLayerDetailsRecursively(
   }
 
   if ("children" in node && node.children.length > 0) {
-    await Promise.all(
-      node.children.map((child) =>
-        collectLayerDetailsRecursively(child, root, sink),
-      ),
-    )
+    await Promise.all(node.children.map((child) => collectLayerDetailsRecursively(child, root, sink)))
   }
 }
 
-async function extractVariantPayload(
+/**
+ * What the preview looks like, beyond the specs: paints (image hashes,
+ * gradients), effects and vector paths. Cheap to read, unlike a PNG export.
+ */
+function visualFingerprint(root: SceneNode): string {
+  const parts: unknown[] = []
+  function visit(node: SceneNode) {
+    const entry: Record<string, unknown> = { id: node.id, visible: node.visible }
+    for (const key of ["fills", "strokes", "effects", "opacity", "blendMode", "rotation", "strokeWeight", "cornerRadius"]) {
+      if (key in node) entry[key] = (node as unknown as Record<string, unknown>)[key]
+    }
+    if (node.type === "VECTOR") entry.paths = node.vectorPaths
+    if (node.type === "TEXT") entry.characters = node.characters
+    parts.push(entry)
+    if ("children" in node) {
+      for (const child of node.children) visit(child)
+    }
+  }
+  visit(root)
+  return fnv1aHex(stableStringify(parts))
+}
+
+function keyOf(node: ComponentNode | ComponentSetNode): string {
+  try {
+    return node.key
+  } catch {
+    return node.id
+  }
+}
+
+async function extractVariantStructure(
   component: ComponentNode,
   isDefault: boolean,
 ): Promise<ExtractedLibraryComponentVariant> {
-  let key = ""
-  try {
-    key = component.key
-  } catch {
-    key = component.id
-  }
-
+  const key = keyOf(component)
   const width = Math.round(component.width)
   const height = Math.round(component.height)
 
-  let layersTree: Layer[] = []
-  if ("children" in component && component.children.length > 0) {
-    const visibleChildren = component.children.filter((child) =>
-      isNodeVisibleInFrame(child, component),
-    )
-    layersTree = visibleChildren
-      .map((child) => nodeToLayer(child, component))
-      .filter((l): l is Layer => l !== null)
-  }
-
+  const visibleChildren =
+    "children" in component ? component.children.filter((child) => isNodeVisibleInFrame(child, component)) : []
+  const layersTree = visibleChildren
+    .map((child) => nodeToLayer(child, component))
+    .filter((l): l is Layer => l !== null)
   const layers = flattenVariantLayers(layersTree)
   const layer_details: Record<string, ExtractedVariantLayerDetail> = {}
-  if ("children" in component && component.children.length > 0) {
-    const visibleChildren = component.children.filter((child) =>
-      isNodeVisibleInFrame(child, component),
-    )
-    await Promise.all(
-      visibleChildren.map((child) =>
-        collectLayerDetailsRecursively(child, component, layer_details),
-      ),
-    )
-  }
+  await Promise.all(visibleChildren.map((child) => collectLayerDetailsRecursively(child, component, layer_details)))
 
-  const previewBytes = await exportPreview(component)
   const properties = variantPropertiesOf(component)
-  const content_hash = `${fnv1aHex(
-    stableStringify({
-      key,
-      name: component.name,
-      properties,
-      width,
-      height,
-      layers,
-      layer_details,
-    }),
-  )}_${fnv1aHex(previewBytes)}_${previewBytes.length}`
+  const content_hash = `${HASH_VERSION}_${fnv1aHex(
+    stableStringify({ key, name: component.name, properties, width, height, layers, layer_details }),
+  )}_${visualFingerprint(component)}`
 
   return {
     key,
@@ -452,47 +373,19 @@ async function extractVariantPayload(
     layers,
     layer_details,
     content_hash,
-    previewBytes,
+    node: component,
     previewFileName: `${key.slice(0, 24)}.png`,
   }
 }
 
-function computeContentHash(args: {
-  name: string
-  kind: "COMPONENT" | "COMPONENT_SET"
-  description: string
-  page_name: string
-  hidden: boolean
-  variants: LibraryComponentVariant[]
-  variantHashes: string[]
-  tokens_used: TokenRef[]
-  previewBytes: Uint8Array
-}): string {
-  const meta = stableStringify({
-    name: args.name,
-    kind: args.kind,
-    description: args.description,
-    page_name: args.page_name,
-    hidden: args.hidden,
-    variants: args.variants,
-    variantHashes: args.variantHashes,
-    tokens_used: args.tokens_used,
-  })
-  return `${fnv1aHex(meta)}_${fnv1aHex(args.previewBytes)}_${args.previewBytes.length}`
-}
-
-async function extractOne(
+/** Reads one library entry without exporting any images. */
+export async function extractComponentStructure(
   node: ComponentNode | ComponentSetNode,
   pageName: string,
 ): Promise<ExtractedLibraryComponent> {
-  const kind: "COMPONENT" | "COMPONENT_SET" =
-    node.type === "COMPONENT_SET" ? "COMPONENT_SET" : "COMPONENT"
-  const description =
-    "description" in node && typeof node.description === "string"
-      ? node.description
-      : ""
-  const resolvedPage =
-    pageName || resolvePageName(node) || "Uncategorized"
+  const kind: "COMPONENT" | "COMPONENT_SET" = node.type === "COMPONENT_SET" ? "COMPONENT_SET" : "COMPONENT"
+  const description = typeof node.description === "string" ? node.description : ""
+  const resolvedPage = pageName || resolvePageName(node) || "Uncategorized"
   const hidden = isHiddenName(node.name) || isHiddenName(resolvedPage)
 
   let nodeKey: string
@@ -503,52 +396,25 @@ async function extractOne(
     throw new Error(`Cannot read key for “${node.name}”: ${message}`)
   }
 
-  const componentNodes: ComponentNode[] = []
+  let componentNodes: ComponentNode[]
   let defaultKey = ""
-
   if (node.type === "COMPONENT_SET") {
-    const children = node.children.filter(
-      (c): c is ComponentNode => c.type === "COMPONENT",
-    )
-    componentNodes.push(...children)
+    componentNodes = node.children.filter((c): c is ComponentNode => c.type === "COMPONENT")
     try {
-      const def = node.defaultVariant
-      if (def) {
-        try {
-          defaultKey = def.key
-        } catch {
-          defaultKey = def.id
-        }
-      }
+      if (node.defaultVariant) defaultKey = keyOf(node.defaultVariant)
     } catch {
-      /* keep empty — fall through to first child */
+      /* fall through to the first child */
     }
-    if (!defaultKey && children[0]) {
-      try {
-        defaultKey = children[0].key
-      } catch {
-        defaultKey = children[0].id
-      }
-    }
+    if (!defaultKey && componentNodes[0]) defaultKey = keyOf(componentNodes[0])
   } else {
-    componentNodes.push(node)
+    componentNodes = [node]
     defaultKey = nodeKey
   }
 
   const variantPayloads: ExtractedLibraryComponentVariant[] = []
   for (const child of componentNodes) {
-    let childKey = ""
-    try {
-      childKey = child.key
-    } catch {
-      childKey = child.id
-    }
-    variantPayloads.push(
-      await extractVariantPayload(child, childKey === defaultKey),
-    )
+    variantPayloads.push(await extractVariantStructure(child, keyOf(child) === defaultKey))
   }
-
-  // Ensure exactly one default when possible
   if (variantPayloads.length > 0 && !variantPayloads.some((v) => v.is_default)) {
     variantPayloads[0].is_default = true
   }
@@ -559,24 +425,19 @@ async function extractOne(
     properties: v.properties,
     figma_node_id: v.figma_node_id,
   }))
-
-  const defaultVariant =
-    variantPayloads.find((v) => v.is_default) ?? variantPayloads[0]
-  const previewBytes = defaultVariant?.previewBytes ?? (await exportPreview(node))
-  const previewFileName = `${nodeKey.slice(0, 24)}.png`
-
   const tokens_used = await collectTokensUsed(node)
-  const content_hash = computeContentHash({
-    name: node.name,
-    kind,
-    description,
-    page_name: resolvedPage,
-    hidden,
-    variants,
-    variantHashes: variantPayloads.map((v) => v.content_hash),
-    tokens_used,
-    previewBytes,
-  })
+  const content_hash = `${HASH_VERSION}_${fnv1aHex(
+    stableStringify({
+      name: node.name,
+      kind,
+      description,
+      page_name: resolvedPage,
+      hidden,
+      variants,
+      variantHashes: variantPayloads.map((v) => v.content_hash),
+      tokens_used,
+    }),
+  )}`
 
   return {
     key: nodeKey,
@@ -590,34 +451,21 @@ async function extractOne(
     variantPayloads,
     tokens_used,
     content_hash,
-    previewBytes,
-    previewFileName,
+    previewFileName: `${nodeKey.slice(0, 24)}.png`,
   }
 }
 
-/** Extract all local library components from the current file (with PNG previews). */
-export async function extractLibraryComponents(
-  onProgress?: (current: number, total: number, name: string) => void,
-): Promise<{
-  fileKey: string
-  fileName: string
-  components: ExtractedLibraryComponent[]
-}> {
-  const { fileKey, fileName } = getFoundationFileIdentity()
-  const roots = await findLibraryRoots()
-  const components: ExtractedLibraryComponent[] = []
-  for (let i = 0; i < roots.length; i++) {
-    const { node, pageName } = roots[i]
-    onProgress?.(i + 1, roots.length, node.name)
-    try {
-      components.push(await extractOne(node, pageName))
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      throw new Error(`Failed to export component “${node.name}”: ${message}`)
-    }
+/** The variant whose preview stands for the whole component. */
+export function defaultVariantOf(component: ExtractedLibraryComponent): ExtractedLibraryComponentVariant | undefined {
+  return component.variantPayloads.find((v) => v.is_default) ?? component.variantPayloads[0]
+}
+
+/** Renders 2× PNG previews for the given variants (in place). */
+export async function exportPreviews(variants: ExtractedLibraryComponentVariant[]): Promise<void> {
+  for (const variant of variants) {
+    if (variant.previewBytes) continue
+    variant.previewBytes = await variant.node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } })
   }
-  components.sort((a, b) => a.name.localeCompare(b.name))
-  return { fileKey, fileName, components }
 }
 
 export interface ExistingLibraryComponentRow {
@@ -629,134 +477,105 @@ export interface ExistingLibraryComponentRow {
 }
 
 export interface ComponentSyncPlan {
-  fileKey: string
-  fileName: string
   toCreate: ExtractedLibraryComponent[]
   toUpdate: Array<{ existingId: string; component: ExtractedLibraryComponent }>
-  toDeleteIds: string[]
-  historyEntry: ComponentLibraryHistoryEntry | null
-  nextMeta: ComponentLibrariesStoredData
-  componentsCount: number
+  toDelete: ExistingLibraryComponentRow[]
+  /** First sync of this file. */
+  isInitial: boolean
+  /** Nothing to write. */
+  unchanged: boolean
 }
 
-function itemRef(c: {
-  key: string
-  name: string
-  kind: "COMPONENT" | "COMPONENT_SET"
-}): ComponentLibraryHistoryItemRef {
+export function itemRef(c: { key: string; name: string; kind: "COMPONENT" | "COMPONENT_SET" }): ComponentLibraryHistoryItemRef {
   return { key: c.key, name: c.name, kind: c.kind }
 }
 
 /**
- * Build upsert/delete plan + updated singleton meta.
- * Returns historyEntry=null when nothing changed (caller should skip PB writes).
+ * Which rows to create, update and delete. `keepKeys` are components that
+ * exist in the file but couldn't be read this time; their rows are left alone.
  */
 export function planComponentSync(args: {
   existingMetaRaw: unknown
   existingRows: ExistingLibraryComponentRow[]
   fileKey: string
-  fileName: string
   extracted: ExtractedLibraryComponent[]
+  keepKeys?: Set<string>
 }): ComponentSyncPlan {
   const base = normalizeComponentLibrariesData(args.existingMetaRaw)
   const existingByKey = new Map(args.existingRows.map((r) => [r.key, r]))
-  const extractedByKey = new Map(args.extracted.map((c) => [c.key, c]))
+  const extractedKeys = new Set(args.extracted.map((c) => c.key))
+  const keep = args.keepKeys ?? new Set<string>()
 
   const toCreate: ExtractedLibraryComponent[] = []
-  const toUpdate: Array<{
-    existingId: string
-    component: ExtractedLibraryComponent
-  }> = []
-  const toDeleteIds: string[] = []
-  const added: ComponentLibraryHistoryItemRef[] = []
-  const removed: ComponentLibraryHistoryItemRef[] = []
-  const changed: ComponentLibraryHistoryItemRef[] = []
-
+  const toUpdate: ComponentSyncPlan["toUpdate"] = []
   for (const component of args.extracted) {
     const prev = existingByKey.get(component.key)
-    if (!prev) {
-      toCreate.push(component)
-      added.push(itemRef(component))
-    } else if (prev.content_hash !== component.content_hash) {
-      toUpdate.push({ existingId: prev.id, component })
-      changed.push(itemRef(component))
-    }
+    if (!prev) toCreate.push(component)
+    else if (prev.content_hash !== component.content_hash) toUpdate.push({ existingId: prev.id, component })
   }
+  const toDelete = args.existingRows.filter((row) => !extractedKeys.has(row.key) && !keep.has(row.key))
 
-  for (const row of args.existingRows) {
-    if (!extractedByKey.has(row.key)) {
-      toDeleteIds.push(row.id)
-      removed.push(itemRef(row))
-    }
+  const isInitial = !base.sources[args.fileKey]
+  return {
+    toCreate,
+    toUpdate,
+    toDelete,
+    isInitial,
+    unchanged: !isInitial && toCreate.length === 0 && toUpdate.length === 0 && toDelete.length === 0,
   }
+}
 
-  const prevSource = base.sources[args.fileKey]
-  const isInitial = !prevSource
-  const hasChanges =
-    added.length > 0 || removed.length > 0 || changed.length > 0 || isInitial
-
-  const nextKeys = args.extracted.map((c) => c.key)
-  const sources = { ...base.sources }
-  sources[args.fileKey] = {
-    fileKey: args.fileKey,
-    fileName: args.fileName,
-    updatedAt: new Date().toISOString(),
-    componentKeys: nextKeys,
-  }
-
-  // Count unique keys across all sources after this sync
+function countKeys(sources: Record<string, ComponentLibrarySourceMeta>): number {
   const allKeys = new Set<string>()
   for (const src of Object.values(sources)) {
     for (const k of src.componentKeys) allKeys.add(k)
   }
+  return allKeys.size
+}
 
-  if (!hasChanges) {
-    return {
-      fileKey: args.fileKey,
-      fileName: args.fileName,
-      toCreate: [],
-      toUpdate: [],
-      toDeleteIds: [],
-      historyEntry: null,
-      nextMeta: base,
-      componentsCount: allKeys.size,
-    }
+/**
+ * Writes this file's slice into the shared meta row read as `existingMetaRaw`
+ * and appends a history entry. Re-run on fresh data after a save conflict.
+ */
+export function applySourceToMeta(
+  existingMetaRaw: unknown,
+  source: {
+    fileKey: string
+    fileName: string
+    componentKeys: string[]
+    isInitial: boolean
+    added: ComponentLibraryHistoryItemRef[]
+    removed: ComponentLibraryHistoryItemRef[]
+    changed: ComponentLibraryHistoryItemRef[]
+  },
+): { data: ComponentLibrariesStoredData; historyEntry: ComponentLibraryHistoryEntry; componentsCount: number } {
+  const base = normalizeComponentLibrariesData(existingMetaRaw)
+  const sources = {
+    ...base.sources,
+    [source.fileKey]: {
+      fileKey: source.fileKey,
+      fileName: source.fileName,
+      updatedAt: new Date().toISOString(),
+      componentKeys: source.componentKeys,
+    },
   }
-
-  // Empty initial sync (no components in file, first time) still records history
-  const summary: ComponentLibraryHistorySummary = {
-    kind: isInitial ? "initial" : "diff",
-    added,
-    removed,
-    changed,
-    counts: { components: nextKeys.length },
-  }
-
-  // If initial and truly empty and no prior sources at all, still write so the
-  // source appears in the dashboard.
   const historyEntry: ComponentLibraryHistoryEntry = {
     id: historyId(),
     at: new Date().toISOString(),
-    fileKey: args.fileKey,
-    fileName: args.fileName,
-    summary,
-  }
-
-  const history = [...base.history, historyEntry].slice(-HISTORY_CAP)
-
-  return {
-    fileKey: args.fileKey,
-    fileName: args.fileName,
-    toCreate,
-    toUpdate,
-    toDeleteIds,
-    historyEntry,
-    nextMeta: {
-      version: 1,
-      sources,
-      history,
+    fileKey: source.fileKey,
+    fileName: source.fileName,
+    summary: {
+      kind: source.isInitial ? "initial" : "diff",
+      added: source.added,
+      removed: source.removed,
+      changed: source.changed,
+      counts: { components: source.componentKeys.length },
     },
-    componentsCount: allKeys.size,
+  }
+  return {
+    data: { version: 1, sources, history: [...base.history, historyEntry].slice(-HISTORY_CAP) },
+    historyEntry,
+    componentsCount: countKeys(sources),
   }
 }
 

@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "@figma/plugin-typings",
+      "vite/client",
+      "node"
+    ]
+  },
+  "include": [
+    "src/**/*.test.ts",
+    "src/test"
+  ],
+  "exclude": []
+}

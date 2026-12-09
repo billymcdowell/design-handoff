@@ -9,11 +9,11 @@
   "capabilities": [],
   "enableProposedApi": false,
   "networkAccess": {
-    "allowedDomains": ["none"],
+    "allowedDomains": ["*"],
     "devAllowedDomains": [
       "http://localhost:8090",
       "http://localhost:5173"
     ],
-    "reasoning": "The plugin talks to PocketBase for auth and publishing, and opens the web app origin for Microsoft OAuth (/oauth/start). Add your production PocketBase and web app origins to allowedDomains before publishing."
+    "reasoning": "Design Handoff is self-hosted. Each team enters the address of its own server, which the plugin uses to sign in and publish designs."
   }
 }

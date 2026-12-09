@@ -1,15 +1,20 @@
 const eslint = require('@eslint/js')
 const tseslint = require('typescript-eslint')
 const figmaPlugin = require('@figma/eslint-plugin-figma-plugins')
+const reactHooks = require('eslint-plugin-react-hooks')
 
 module.exports = tseslint.config(
   eslint.configs.recommended,
-  // @typescript-eslint/recommended-type-checked is too aggressive for
-  // widget code...it doesn't seem to like JSX element return values or
-  // unbundling the `widget` object for use* hooks. So we'll use
-  // tseslint.configs.recommended instead.
+  // recommended-type-checked is too strict for this code base; the Figma
+  // rules below still need type information, hence parserOptions.project.
   tseslint.configs.recommended,
   {
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.json', './tsconfig.test.json'],
+        tsconfigRootDir: __dirname,
+      },
+    },
     plugins: {
       '@figma/figma-plugins': figmaPlugin,
     },
@@ -27,6 +32,10 @@ module.exports = tseslint.config(
     },
   },
   {
-    ignores: ['code.js', 'dist', 'eslint.config.js'],
+    files: ['src/ui/**/*.tsx', 'src/ui/**/*.ts'],
+    ...reactHooks.configs.flat.recommended,
+  },
+  {
+    ignores: ['code.js', 'dist', 'eslint.config.js', 'vite.config.*.ts', 'vitest.config.ts'],
   },
 )

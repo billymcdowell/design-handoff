@@ -1,106 +1,106 @@
 # Design Handoff — Figma Plugin
 
-Extracts design specs (frames, layers, styles, generated CSS/Tailwind/React) and
-foundational tokens (Figma variables + local styles) from the selected frames and
-publishes them to the Design Handoff **stock PocketBase** backend.
+Extracts design specs (frames, layers, styles, generated CSS/Tailwind/React),
+foundations (Figma variables and local styles) and library components from
+Figma, and publishes them to a self-hosted Design Handoff server (PocketBase).
 
-This plugin is the **writer** in the shared schema described in
-[`../backend/SCHEMA.md`](../backend/SCHEMA.md). It talks to PocketBase's standard
-records API only — no custom endpoints, no `X-API-Key`. Relations use the native
-field names (`project`, `frame`, `parent`, `layer`, `owner`).
+One build works with every server: people enter their server's address on the
+plugin's first screen.
 
-> Built from [`plan.md`](plan.md). Where the plan assumed a custom REST API
-> (`/api/frames/bulk`, `/api/image-upload`, `/api/api-key/verify`), the transport
-> layer was rewritten to stock PocketBase per `SCHEMA.md` — the plan's behaviour,
-> CSS engine, extraction, UI copy, and plan-limit rules are otherwise preserved.
+## Connecting and signing in
 
-## Auth
-
-Sign in with **Microsoft** (Entra ID) or your dashboard **email and password**.
+1. Enter the server address, e.g. `handoff.example.com`. The plugin checks it
+   with `GET /api/design-handoff/info` and remembers it in
+   `figma.clientStorage`. **Change server** on the sign-in screen switches.
+2. Sign in with **Microsoft** or with an **email and password**. Which options
+   appear depends on what the server has turned on.
 
 ### Microsoft
 
-The plugin opens `${VITE_APP_URL}/oauth/start?session=…` in the system browser;
-after Microsoft login the web app writes a PocketBase JWT into a one-time
-`oauth_sessions` record and the plugin polls until it appears, then stores it in
-`figma.clientStorage`.
+The plugin can't receive an OAuth redirect, so a browser approves the sign-in
+(`backend/pb_hooks/plugin_auth.pb.js`):
 
-Setup:
+1. The UI makes a 32-byte random secret with `crypto.getRandomValues`. The main
+   thread registers a session with it (`POST /api/plugin-auth/sessions`) and
+   gets back a session id and a confirmation code such as `K7Q-2MX`.
+2. The plugin shows the code and opens `{server}/oauth/start?session=…`. That
+   page shows the same code and asks the person to approve, as the account
+   already signed in to the web app or after Microsoft sign-in.
+3. The plugin polls `POST /api/plugin-auth/sessions/{id}/claim` with its
+   secret and receives a fresh token once the session is approved.
 
-1. Register a single-tenant Azure AD app with redirect URI
-   `https://<app-origin>/oauth/callback` and scopes `openid email profile`
-2. PocketBase Admin → Collections → `users` → OAuth2 → enable **Microsoft**
-   (client ID/secret + tenant authority URLs)
-3. First Microsoft sign-in auto-provisions the user as **developer**; promote
-   publishers to **designer** in Admin
-4. Rebuild the plugin with `VITE_API_URL` / `VITE_APP_URL` pointing at your hosts
+The link alone can't sign anyone in: claiming needs the secret, which never
+leaves the plugin.
 
-### Email / password
+Server setup: register an Azure AD app with redirect URI
+`https://<server>/oauth/callback`, then enable Microsoft in PocketBase Admin →
+Collections → `users` → OAuth2. A first Microsoft sign-in creates the account
+as a **developer**; an admin promotes publishers to **designer**.
 
-Uses the same `users` credentials as the web app login. The plugin posts to
-PocketBase `auth-with-password` and stores the JWT in `figma.clientStorage`
-(same path as Microsoft). Password auth must be enabled on the `users`
-collection.
+### Email and password
 
-Designer accounts can publish. Developer accounts can sign in read-only (publish
-buttons disabled; PocketBase API rules still reject writes).
+Uses the same `users` accounts as the web app (`auth-with-password`).
 
-**Foundations:** single-tenant shared catalog (`slug = "default"`). Any
-designer sync updates the same row. Tokens are keyed by Figma variable/style
-id — renames update `name` on the existing token.
+Designers can publish. Developers can sign in read-only; the publish buttons
+are disabled and PocketBase's API rules reject writes anyway.
 
-**Components:** single-tenant catalog (`component_libraries` meta +
-`library_components` rows). Sync mirrors local `COMPONENT` / `COMPONENT_SET`
-nodes (previews, variants, bound tokens). Instances on published screens link
-via `componentKey` / `mainComponentKey`.
+## What the buttons do
 
-**Sync foundations** mirrors this Figma file’s local variables & styles into a
-per-file slice (other files’ slices are kept). Diffs are semantic (by Figma id);
-the first sync for a file logs an “Initial sync” summary, later syncs only log
-real added/removed/changed tokens, and empty diffs skip the PocketBase write
-entirely. Non-v2 data is replaced on the next sync (no backwards compatibility).
+- **Publish** exports the selected frames: a 2× image (WebP when the browser
+  can encode it, otherwise PNG; the scale steps down only if the file would
+  exceed 15 MB), the layer tree and a spec per layer. Each publish creates a
+  new version of each screen, except screens that haven't changed since their
+  latest version. The plugin then lists a viewer link for each new version.
+- **Sync foundations** mirrors this file's local variables and styles into the
+  shared foundations catalogue. Each Figma file keeps its own slice; tokens are
+  keyed by Figma id, so renames update in place.
+- **Sync components** mirrors this file's local components and component sets
+  into the shared catalogue. Structure is hashed first, so only new or changed
+  components and variants export previews and upload. A component that fails
+  doesn't stop the rest; the plugin lists the failures.
+
+Both syncs merge into a shared row. If another designer saves at the same
+time, the server answers 409 and the plugin re-reads and merges again.
 
 ## Architecture
 
-| Thread | Responsibility |
+| Code | Responsibility |
 | --- | --- |
-| `src/main/*` | Figma extraction (CSS engine, PNG export, foundational export) **and** all PocketBase record writes via raw `fetch` (no CORS in the sandbox; frame PNGs attached via hand-built multipart since `FormData` is unavailable). Opens the system browser for Microsoft OAuth and polls `oauth_sessions`; also handles email/password via `auth-with-password`. |
-| `src/ui/*` | React UI (Microsoft / email-password login / dashboard / progress). Relays `LOGIN_MICROSOFT` and `LOGIN_PASSWORD` to the main thread. |
+| `src/main/*` | Figma extraction (CSS engine, image export, foundations, components) and every request to PocketBase, with `fetch` from the main thread. Holds the server URL and the token. |
+| `src/ui/*` | React UI: server, sign-in, dashboard and progress views. Re-encodes images to WebP with a canvas, which the main thread doesn't have. |
+| `src/messages.ts` | The typed messages between the two. |
 
-Data flow on publish: `PUBLISH → createBackendPayload → DATA_READY_FOR_UPLOAD →
-UPLOAD_DATA → project (PATCH) → frames → layers (by depth) → layer_details →
-UPLOAD_COMPLETE`. Frame PNG bytes stay in the main thread (`imageStore`) and are
-attached straight to the `frames.image` file field.
+The main thread has no `FormData` or `TextEncoder`, so `multipart.ts` builds
+multipart bodies by hand, with a UTF-8 encoder.
 
-## Setup
+Publish flow: `PUBLISH → createBackendPayload → uploadData → PUBLISH_COMPLETE`,
+all in the main thread. Uploads go project (PATCH) → frames (one multipart
+request each, six at a time) → layers (by depth, through `/api/batch`) →
+layer details (`/api/batch`).
+
+## Development
 
 ```bash
 npm install
-cp .env.example .env      # set VITE_API_URL to your PocketBase origin
-npm run build             # → dist/code.js + dist/index.html
+npm run build        # → dist/code.js + dist/index.html
+npm test             # unit tests; the integration test needs a PocketBase binary
+npm run lint
+npm run typecheck
 ```
 
-Then in Figma Desktop: **Plugins → Development → Import plugin from manifest…** and
-pick `manifest.json`.
+In Figma Desktop: **Plugins → Development → Import plugin from manifest…** and
+pick `manifest.json`. `npm run watch` rebuilds both bundles on change.
 
-- `npm run watch` — rebuild both bundles on change (dev).
-- `npm run typecheck` — type-check without emitting.
+Optional build settings (`.env`, see `.env.example`):
 
-`VITE_API_URL` defaults to `http://localhost:8090` (matches local PocketBase).
-`VITE_APP_URL` is the web origin for Microsoft OAuth and share links (defaults
-to `VITE_API_URL`). When the Vite frontend runs on `:5173` in dev, set
-`VITE_APP_URL=http://localhost:5173`. Local access is declared in
-`manifest.json → networkAccess.devAllowedDomains`. When pointing at a
-non-local host, add its origin to `networkAccess.allowedDomains`.
+- `VITE_API_URL` suggests a server on first run, e.g. for a team's own build or
+  local development.
+- `VITE_APP_URL` is the web app origin for that server, only when it isn't
+  served by PocketBase itself (the Vite dev server on `:5173`).
 
-After a successful publish, the plugin lists a copyable viewer URL for each
-new frame version (`/frame/{id}?projectId=…`) so you can paste them to teammates.
+`manifest.json` allows network access to any domain, because each team runs
+its own server.
 
-## Notes / parity caveats
-
-- **Versioning:** every publish creates *new* `frames` rows (a `frames` row = one
-  version snapshot; rows sharing `project` + `name` are versions of one screen).
-- **Free-plan limits** (1 project / 50 frames per project) are enforced exactly as
-  in the plan. The project count reflects *all* projects the session can see —
-  relax `FREE_PLAN_MAX_PROJECTS` in `src/constants.ts` if that is too strict.
-- Layer `type` values map 1:1 onto the `layers.type` select in the schema.
+The integration test (`src/main/pbClient.integration.test.ts`) starts
+PocketBase from `backend/`. Run `npm run fetch-pocketbase` in `backend/`
+first, or set `PB_BIN`.

@@ -17,6 +17,7 @@ import type {
   TokenRef,
   Typography,
 } from "../types"
+import { getStyle, getVariable } from "./lookups"
 
 /** Max characters exported for TEXT nodes (keeps payloads bounded). */
 const MAX_TEXT_CHARACTERS = 5000
@@ -701,7 +702,7 @@ async function resolveVariableToken(
   alias: VariableAlias | undefined | null,
 ): Promise<TokenRef | undefined> {
   if (!alias || alias.type !== "VARIABLE_ALIAS" || !alias.id) return undefined
-  const variable = await figma.variables.getVariableByIdAsync(alias.id)
+  const variable = await getVariable(alias.id)
   if (!variable) return undefined
   return { id: variable.id, name: variable.name }
 }
@@ -753,14 +754,14 @@ export async function getStrokeColorToken(
 
 async function getTextStyleRef(node: TextNode): Promise<TokenRef | undefined> {
   if (node.textStyleId === figma.mixed || !node.textStyleId) return undefined
-  const style = await figma.getStyleByIdAsync(node.textStyleId)
+  const style = await getStyle(node.textStyleId)
   if (!style) return undefined
   return { id: style.id, name: style.name }
 }
 
 async function getEffectStyleRef(node: SceneNode): Promise<TokenRef | undefined> {
   if (!("effectStyleId" in node) || !node.effectStyleId) return undefined
-  const style = await figma.getStyleByIdAsync(node.effectStyleId)
+  const style = await getStyle(node.effectStyleId)
   if (!style) return undefined
   return { id: style.id, name: style.name }
 }

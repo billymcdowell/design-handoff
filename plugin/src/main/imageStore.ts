@@ -1,11 +1,14 @@
-// ─── Frame PNG store (main-thread only) ────────────────────────────────────
-// Raw PNG bytes are heavy, so they never travel through the UI iframe. The
-// publish pipeline stashes them here keyed by Frame.id; the upload step reads
-// them back when creating each `frames` record with its image file attached.
+// ─── Frame image store (main-thread only) ──────────────────────────────────
+// Image bytes are heavy, so they don't travel with the payload. The publish
+// pipeline stashes them here keyed by Frame.id; the upload step reads them
+// back when creating each `frames` record with its image file attached.
 
 export interface PendingImage {
   bytes: Uint8Array
   fileName: string
+  contentType: "image/png" | "image/webp"
+  /** Hash of the exported PNG, for change detection (WebP output can vary). */
+  fingerprint: string
 }
 
 const store = new Map<string, PendingImage>()

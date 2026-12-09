@@ -1,10 +1,9 @@
 // ─── Stock PocketBase REST client (main thread) ────────────────────────────
-// Everything goes through the standard records API:
-//   GET/POST/PATCH  ${API_BASE}/api/collections/{name}/records[/{id}]
-// Auth is a PocketBase JWT in the `Authorization` header (from users
-// email/password login). No custom endpoints, no X-API-Key — see SCHEMA.md.
+// Records go through the standard records API:
+//   GET/POST/PATCH  {server}/api/collections/{name}/records[/{id}]
+// Auth is a `users` JWT in the `Authorization` header. Sign-in from Microsoft
+// goes through the /api/plugin-auth relay (backend/pb_hooks/plugin_auth.pb.js).
 
-import { API_BASE, APP_ORIGIN } from "../constants"
 import {
   buildBatchMultipartBody,
   buildMultipartBody,
@@ -12,6 +11,7 @@ import {
   MultipartFile,
   randomBoundary,
 } from "./multipart"
+import { apiBase, appOrigin } from "./server"
 
 /** Matches PocketBase Dashboard batch.maxRequests (migration 1785666600). */
 export const BATCH_MAX_REQUESTS = 50
@@ -20,32 +20,17 @@ export const BATCH_MAX_REQUESTS = 50
 export const FRAME_UPLOAD_CONCURRENCY = 6
 
 const PB_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
-/** Longer alphabet for oauth_sessions capability ids (still [a-z0-9]). */
-const OAUTH_SESSION_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 const USERS_COLLECTION = "users"
-const SUPERUSERS_COLLECTION = "_superusers"
-const OAUTH_SESSIONS_COLLECTION = "oauth_sessions"
-/** PocketBase system collection id for `_superusers`. */
-const SUPERUSERS_COLLECTION_ID = "pbc_3142635823"
 
-/** Poll / timeout for the Microsoft OAuth relay (matches ~5 min server TTL). */
-const OAUTH_POLL_MS = 1500
-const OAUTH_TIMEOUT_MS = 5 * 60 * 1000
+/** Poll interval and timeout for Microsoft sign-in (the server keeps a session 5 minutes). */
+const SIGN_IN_POLL_MS = 2000
+const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000
 
 /** PocketBase default id: 15 lowercase alphanumeric characters. */
 export function generateRecordId(): string {
   let id = ""
   for (let i = 0; i < 15; i++) {
     id += PB_ID_CHARS[Math.floor(Math.random() * PB_ID_CHARS.length)]
-  }
-  return id
-}
-
-/** Random capability token used as `oauth_sessions` record id (32 chars). */
-export function generateOauthSessionId(): string {
-  let id = ""
-  for (let i = 0; i < 32; i++) {
-    id += OAUTH_SESSION_CHARS[Math.floor(Math.random() * OAUTH_SESSION_CHARS.length)]
   }
   return id
 }
@@ -73,7 +58,7 @@ interface PBListResponse<T> {
 }
 
 function recordsUrl(collection: string, id?: string, query?: string): string {
-  const base = `${API_BASE}/api/collections/${collection}/records`
+  const base = `${apiBase()}/api/collections/${collection}/records`
   const withId = id ? `${base}/${encodeURIComponent(id)}` : base
   return query ? `${withId}?${query}` : withId
 }
@@ -87,8 +72,6 @@ export type TokenValidation =
       ok: true
       displayName: string
       userId: string
-      /** Auth collection name (`users` or `_superusers`). */
-      collectionName: string
       email: string | null
       /** JWT to store (from login or auth-refresh). */
       token: string
@@ -97,7 +80,7 @@ export type TokenValidation =
       /** False for developer accounts — API still rejects writes. */
       canPublish: boolean
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; network?: boolean }
 
 function displayNameFromRecord(record: Record<string, unknown> | null): string {
   if (!record) return "User"
@@ -105,13 +88,7 @@ function displayNameFromRecord(record: Record<string, unknown> | null): string {
   if (typeof name === "string" && name.trim()) return name.trim()
   const email = record.email
   if (typeof email === "string" && email.trim()) return email.trim()
-  const username = record.username
-  if (typeof username === "string" && username.trim()) return username.trim()
   return "User"
-}
-
-function isSuperuserCollection(name: string): boolean {
-  return name === SUPERUSERS_COLLECTION || name === SUPERUSERS_COLLECTION_ID
 }
 
 function roleFromRecord(record: Record<string, unknown> | null): string | null {
@@ -120,33 +97,19 @@ function roleFromRecord(record: Record<string, unknown> | null): string | null {
 }
 
 /**
- * Plugin publish requires a designer `users` account (or Admin `_superusers`
- * for rare ops). Developers may sign in but cannot publish — PocketBase API
- * rules enforce the same boundary server-side.
+ * Publishing needs a designer account. Developers may sign in but can't
+ * publish; PocketBase API rules enforce the same boundary.
  */
-export function assertCanPublish(
-  collectionName: string,
-  record: Record<string, unknown> | null,
-): string | null {
-  if (isSuperuserCollection(collectionName)) return null
-  const role = roleFromRecord(record)
+export function publishBlockedReason(role: string | null): string | null {
   if (role === "designer") return null
   if (role === "developer") {
     return "This account is a developer (read-only). Ask an admin to set your role to designer to publish."
   }
-  return "Only designer accounts can publish from the plugin. Set role to designer in PocketBase Admin."
-}
-
-function canPublishFromAuth(
-  collectionName: string,
-  record: Record<string, unknown> | null,
-): boolean {
-  return assertCanPublish(collectionName, record) === null
+  return "Only designer accounts can publish. Ask an admin to set your role to designer."
 }
 
 function authResultFromBody(
   body: { token?: string; record?: Record<string, unknown> },
-  fallbackCollection: string,
   fallbackToken?: string,
 ): TokenValidation {
   const record = body.record ?? null
@@ -154,247 +117,143 @@ function authResultFromBody(
   if (!userId) {
     return { ok: false, error: "Auth record missing id" }
   }
-  const email =
-    record && typeof record.email === "string" ? record.email : null
-  const recordCollection =
-    record && typeof record.collectionName === "string"
-      ? record.collectionName
-      : fallbackCollection
-
-  const nextToken =
-    typeof body.token === "string" && body.token
-      ? body.token
-      : fallbackToken
-  if (!nextToken) {
+  const token = typeof body.token === "string" && body.token ? body.token : fallbackToken
+  if (!token) {
     return { ok: false, error: "Auth response missing token" }
   }
-
+  const role = roleFromRecord(record)
   return {
     ok: true,
     displayName: displayNameFromRecord(record),
     userId,
-    collectionName: recordCollection,
-    email,
-    token: nextToken,
-    role: roleFromRecord(record),
-    canPublish: canPublishFromAuth(recordCollection, record),
+    email: record && typeof record.email === "string" ? record.email : null,
+    token,
+    role,
+    canPublish: publishBlockedReason(role) === null,
   }
 }
 
-/** Best-effort collection id/name from a PocketBase JWT payload. */
-function collectionHintFromJwt(token: string): string | null {
-  try {
-    const parts = token.split(".")
-    if (parts.length < 2) return null
-    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/")
-    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4)
-    const payload = JSON.parse(atob(padded)) as {
-      collectionId?: string
-      collectionName?: string
-    }
-    if (typeof payload.collectionName === "string") return payload.collectionName
-    if (typeof payload.collectionId === "string") return payload.collectionId
-    return null
-  } catch {
-    return null
-  }
+function unreachableMessage(err: unknown): string {
+  const detail = err instanceof Error ? err.message : String(err)
+  return `Can't reach ${apiBase()}. Check your connection. (${detail})`
+}
+
+function unreachable(err: unknown): TokenValidation {
+  return { ok: false, network: true, error: unreachableMessage(err) }
 }
 
 /**
- * Sign in with Microsoft via the web OAuth relay.
- * Opens `${APP_ORIGIN}/oauth/start?session=…` in the system browser; the
- * plugin polls `oauth_sessions` until the callback writes a PocketBase JWT.
+ * Microsoft sign-in, step 1: register a sign-in session. `secret` stays in the
+ * plugin; only someone who knows it can collect the resulting token.
  */
-export async function startMicrosoftLogin(
-  signal?: { cancelled: boolean },
-): Promise<TokenValidation> {
-  const sessionId = generateOauthSessionId()
+export async function startSignInSession(
+  secret: string,
+): Promise<{ ok: true; id: string; code: string; url: string } | { ok: false; error: string }> {
   try {
-    const createRes = await fetch(
-      recordsUrl(OAUTH_SESSIONS_COLLECTION),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: sessionId }),
-      },
-    )
-    if (!createRes.ok) {
-      return {
-        ok: false,
-        error: `Could not start Microsoft sign-in: ${await pbErrorMessage(createRes)}`,
-      }
+    const res = await fetch(`${apiBase()}/api/plugin-auth/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret }),
+    })
+    if (!res.ok) {
+      return { ok: false, error: `Couldn't start signing in: ${await pbErrorMessage(res)}` }
     }
-
-    const startUrl = `${APP_ORIGIN}/oauth/start?session=${encodeURIComponent(sessionId)}`
-    figma.openExternal(startUrl)
-
-    const token = await pollOauthSession(sessionId, signal)
-    if (signal?.cancelled) {
-      return { ok: false, error: "Sign-in cancelled." }
-    }
-    if (!token) {
-      return {
-        ok: false,
-        error:
-          "Microsoft sign-in timed out. Complete sign-in in the browser, then try again.",
-      }
-    }
-
-    // Single-use: delete the relay record (best-effort).
-    try {
-      await fetch(recordsUrl(OAUTH_SESSIONS_COLLECTION, sessionId), {
-        method: "DELETE",
-      })
-    } catch {
-      /* cron TTL will clean up */
-    }
-
-    return validateAuthToken(token)
-  } catch (err) {
-    const networkError = err instanceof Error ? err.message : String(err)
+    const body = (await res.json()) as { id: string; code: string }
     return {
-      ok: false,
-      error: `Cannot reach PocketBase at ${API_BASE}. Is it running? (${networkError})`,
+      ok: true,
+      id: body.id,
+      code: body.code,
+      url: `${appOrigin()}/oauth/start?session=${encodeURIComponent(body.id)}`,
     }
+  } catch (err) {
+    return { ok: false, error: unreachableMessage(err) }
   }
 }
 
 /**
- * Poll `oauth_sessions/{id}` until `token` is set, the timeout elapses, or
- * `signal.cancelled` becomes true.
+ * Microsoft sign-in, step 2: wait until the person approves the session in
+ * the browser, then collect a token with the secret.
  */
-export async function pollOauthSession(
+export async function waitForSignIn(
   sessionId: string,
-  signal?: { cancelled: boolean },
-): Promise<string | null> {
-  const deadline = Date.now() + OAUTH_TIMEOUT_MS
+  secret: string,
+  signal: { cancelled: boolean },
+): Promise<TokenValidation> {
+  const deadline = Date.now() + SIGN_IN_TIMEOUT_MS
   while (Date.now() < deadline) {
-    if (signal?.cancelled) return null
+    if (signal.cancelled) return { ok: false, error: "Sign-in cancelled." }
     try {
-      const res = await fetch(recordsUrl(OAUTH_SESSIONS_COLLECTION, sessionId), {
-        headers: { "Content-Type": "application/json" },
-      })
-      if (res.ok) {
-        const body = (await res.json()) as { token?: string }
-        if (typeof body.token === "string" && body.token.trim()) {
-          return body.token.trim()
-        }
-      } else if (res.status === 404) {
-        return null
+      const res = await fetch(
+        `${apiBase()}/api/plugin-auth/sessions/${encodeURIComponent(sessionId)}/claim`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ secret }),
+        },
+      )
+      if (res.status === 200) {
+        return authResultFromBody((await res.json()) as { token?: string; record?: Record<string, unknown> })
+      }
+      if (res.status === 404) {
+        return { ok: false, error: "Sign-in expired. Try again." }
       }
     } catch {
-      /* keep polling through transient network blips */
+      /* keep polling through network blips */
     }
-    await sleep(OAUTH_POLL_MS)
+    await sleep(SIGN_IN_POLL_MS)
   }
-  return null
+  return { ok: false, error: "Sign-in timed out. Finish signing in in the browser within 5 minutes." }
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/**
- * Sign in with a dashboard `users` email/password.
- * Used by the plugin login form alongside Microsoft OAuth.
- */
-export async function authWithPassword(
-  email: string,
-  password: string,
-): Promise<TokenValidation> {
+/** Sign in with a `users` email and password. */
+export async function authWithPassword(email: string, password: string): Promise<TokenValidation> {
   try {
-    const res = await fetch(
-      `${API_BASE}/api/collections/${encodeURIComponent(USERS_COLLECTION)}/auth-with-password`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identity: email, password }),
-      },
-    )
+    const res = await fetch(`${apiBase()}/api/collections/${USERS_COLLECTION}/auth-with-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identity: email, password }),
+    })
     if (!res.ok) {
       if (res.status === 400 || res.status === 401 || res.status === 403) {
-        return { ok: false, error: "Invalid email or password." }
+        return { ok: false, error: "Wrong email or password." }
+      }
+      if (res.status === 429) {
+        return { ok: false, error: "Too many attempts. Wait a few seconds and try again." }
       }
       return { ok: false, error: await pbErrorMessage(res) }
     }
-    const body = (await res.json()) as {
-      token?: string
-      record?: Record<string, unknown>
-    }
-    return authResultFromBody(body, USERS_COLLECTION)
+    return authResultFromBody((await res.json()) as { token?: string; record?: Record<string, unknown> })
   } catch (err) {
-    const networkError = err instanceof Error ? err.message : String(err)
-    return {
-      ok: false,
-      error: `Cannot reach PocketBase at ${API_BASE}. Is it running? (${networkError})`,
-    }
+    return unreachable(err)
   }
 }
 
 /**
- * Verify a PocketBase auth token via auth-refresh (the documented way to
- * validate tokens — list endpoints return 200 for guests/invalid tokens).
- * Runs on the main thread so Figma's sandbox fetch is used (no iframe CORS).
- * On success, returns a display name and (possibly refreshed) token.
+ * Checks a stored token with auth-refresh, which also returns a fresh token
+ * and the current role.
  */
 export async function validateAuthToken(token: string): Promise<TokenValidation> {
-  const hint = collectionHintFromJwt(token)
-  const collections = [
-    ...(hint ? [hint] : []),
-    USERS_COLLECTION,
-    SUPERUSERS_COLLECTION,
-  ].filter((c, i, arr) => arr.indexOf(c) === i)
-
-  let sawUnauthorized = false
-  let networkError: string | null = null
-
-  for (const collection of collections) {
-    try {
-      const res = await fetch(
-        `${API_BASE}/api/collections/${encodeURIComponent(collection)}/auth-refresh`,
-        {
-          method: "POST",
-          headers: {
-            ...authHeaders(token),
-            "Content-Type": "application/json",
-          },
-        },
+  try {
+    const res = await fetch(`${apiBase()}/api/collections/${USERS_COLLECTION}/auth-refresh`, {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    })
+    if (res.ok) {
+      return authResultFromBody(
+        (await res.json()) as { token?: string; record?: Record<string, unknown> },
+        token,
       )
-      if (res.ok) {
-        const body = (await res.json()) as {
-          token?: string
-          record?: Record<string, unknown>
-        }
-        return authResultFromBody(body, collection, token)
-      }
-      if (res.status === 401 || res.status === 403) {
-        sawUnauthorized = true
-        continue
-      }
-      // Collection missing / unexpected — keep trying others.
-      if (res.status === 404) continue
-      return { ok: false, error: await pbErrorMessage(res) }
-    } catch (err) {
-      networkError = err instanceof Error ? err.message : String(err)
     }
-  }
-
-  if (networkError) {
-    return {
-      ok: false,
-      error: `Cannot reach PocketBase at ${API_BASE}. Is it running? (${networkError})`,
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
+      return { ok: false, error: "Your session expired. Sign in again." }
     }
-  }
-  if (sawUnauthorized) {
-    return {
-      ok: false,
-      error:
-        "Session expired. Sign in again with Microsoft from the plugin.",
-    }
-  }
-  return {
-    ok: false,
-    error: `Could not validate session against PocketBase at ${API_BASE}.`,
+    return { ok: false, error: await pbErrorMessage(res) }
+  } catch (err) {
+    return unreachable(err)
   }
 }
 
@@ -465,7 +324,7 @@ export async function projectExists(token: string, id: string): Promise<boolean>
 export async function updateProjectRecord(
   token: string,
   id: string,
-  data: { figma_file_url?: string; frame_count?: number },
+  data: { figma_file_url?: string },
 ): Promise<PBRecord> {
   return pbJson<PBRecord>(recordsUrl("projects", id), "PATCH", token, data)
 }
@@ -514,7 +373,7 @@ export async function getLatestFrameByName(
 export async function createFrameRecord(
   token: string,
   fields: FrameFields,
-  image?: { bytes: Uint8Array; fileName: string },
+  image?: { bytes: Uint8Array; fileName: string; contentType: string },
 ): Promise<PBRecord> {
   if (!image) {
     return pbJson<PBRecord>(recordsUrl("frames"), "POST", token, fields)
@@ -526,14 +385,8 @@ export async function createFrameRecord(
     if (value === undefined || value === null) continue
     textFields.push({ name: key, value: String(value) })
   }
-  const contentType =
-    image.fileName.toLowerCase().endsWith(".jpg") ||
-    image.fileName.toLowerCase().endsWith(".jpeg")
-      ? "image/jpeg"
-      : "image/png"
-
   const body = buildMultipartBody(boundary, textFields, [
-    { name: "image", fileName: image.fileName, contentType, bytes: image.bytes },
+    { name: "image", fileName: image.fileName, contentType: image.contentType, bytes: image.bytes },
   ])
 
   const res = await fetch(recordsUrl("frames"), {
@@ -587,7 +440,7 @@ export async function sendBatch(
   }
 
   const payload = { requests }
-  const url = `${API_BASE}/api/batch`
+  const url = `${apiBase()}/api/batch`
 
   let res: Response
   if (files && files.length > 0) {
@@ -628,36 +481,76 @@ export async function sendBatch(
   return (await res.json()) as BatchResultItem[]
 }
 
+export interface BatchItem {
+  request: BatchRequest
+  /** Optional file for this request, e.g. a preview image. */
+  file?: Omit<BatchFileAttachment, "requestIndex">
+}
+
+function batchItemError(item: BatchResultItem): string {
+  const body = item.body as { message?: unknown; data?: Record<string, { message?: string }> } | null
+  const fields =
+    body?.data && typeof body.data === "object"
+      ? Object.entries(body.data)
+          .map(([field, info]) => `${field}: ${info?.message ?? "invalid"}`)
+          .join("; ")
+      : ""
+  const message = typeof body?.message === "string" ? body.message : `HTTP ${item.status}`
+  return fields ? `${message} (${fields})` : message
+}
+
+/**
+ * Sends `items` through /api/batch, `chunkSize` per transaction, and throws
+ * on the first failed request. Each chunk commits or rolls back as a whole.
+ */
+export async function runBatch(
+  token: string,
+  items: BatchItem[],
+  chunkSize = BATCH_MAX_REQUESTS,
+): Promise<BatchResultItem[]> {
+  const results: BatchResultItem[] = []
+  for (const chunk of chunkArray(items, Math.min(chunkSize, BATCH_MAX_REQUESTS))) {
+    const files: BatchFileAttachment[] = []
+    chunk.forEach((item, requestIndex) => {
+      if (item.file) files.push({ ...item.file, requestIndex })
+    })
+    const chunkResults = await sendBatch(
+      token,
+      chunk.map((item) => item.request),
+      files,
+    )
+    chunkResults.forEach((item, i) => {
+      if (item.status < 200 || item.status >= 300) {
+        const { method, url } = chunk[i].request
+        throw new Error(`${method} ${url} failed: ${batchItemError(item)}`)
+      }
+    })
+    results.push(...chunkResults)
+  }
+  return results
+}
+
 /** Create many records via `/api/batch`, chunked to BATCH_MAX_REQUESTS. */
 export async function createRecordsInBatches(
   token: string,
   collection: string,
   records: Array<Record<string, unknown>>,
 ): Promise<PBRecord[]> {
-  const created: PBRecord[] = []
-  for (const chunk of chunkArray(records, BATCH_MAX_REQUESTS)) {
-    const requests: BatchRequest[] = chunk.map((body) => ({
-      method: "POST",
-      url: `/api/collections/${collection}/records`,
-      body,
-    }))
-    const results = await sendBatch(token, requests)
-    for (let i = 0; i < results.length; i++) {
-      const item = results[i]
-      if (item.status < 200 || item.status >= 300) {
-        const msg =
-          item.body &&
-          typeof item.body === "object" &&
-          "message" in item.body &&
-          typeof (item.body as { message: unknown }).message === "string"
-            ? (item.body as { message: string }).message
-            : `HTTP ${item.status}`
-        throw new Error(`Batch create ${collection}[${i}] failed: ${msg}`)
-      }
-      created.push(item.body as PBRecord)
-    }
-  }
-  return created
+  const results = await runBatch(
+    token,
+    records.map((body) => ({ request: { method: "POST", url: `/api/collections/${collection}/records`, body } })),
+  )
+  return results.map((item) => item.body as PBRecord)
+}
+
+/** Delete many records via `/api/batch`. */
+export async function deleteRecordsInBatches(token: string, collection: string, ids: string[]): Promise<void> {
+  await runBatch(
+    token,
+    ids.map((id) => ({
+      request: { method: "DELETE", url: `/api/collections/${collection}/records/${encodeURIComponent(id)}` },
+    })),
+  )
 }
 
 // ─── Layers ─────────────────────────────────────────────────────────────────
@@ -678,13 +571,6 @@ export interface LayerFields {
   figma_node_id?: string
 }
 
-export async function createLayerRecord(
-  token: string,
-  fields: LayerFields,
-): Promise<PBRecord> {
-  return pbJson<PBRecord>(recordsUrl("layers"), "POST", token, fields)
-}
-
 // ─── Layer details ───────────────────────────────────────────────────────────
 export interface LayerDetailFields {
   id?: string
@@ -694,13 +580,6 @@ export interface LayerDetailFields {
   typography: unknown
   code: unknown
   component?: unknown
-}
-
-export async function createLayerDetailRecord(
-  token: string,
-  fields: LayerDetailFields,
-): Promise<PBRecord> {
-  return pbJson<PBRecord>(recordsUrl("layer_details"), "POST", token, fields)
 }
 
 // ─── Foundations (single-tenant singleton, slug=default) ─────────────────────
@@ -728,27 +607,54 @@ export async function findSharedFoundationRecord(
   return data.items[0] ?? null
 }
 
+/** Someone else saved a shared row after we read it; re-read and merge. */
+export class ConflictError extends Error {}
+
 /**
- * Upsert the shared foundations catalog. Creates slug=default on first sync.
- * Callers should skip this when syncFoundationsData returns no historyEntry.
+ * Writes a shared singleton row read earlier as `existing` (null when there
+ * was none). The server answers 409 when the row changed since then
+ * (pb_hooks/main.pb.js), and a concurrent first save trips the unique slug;
+ * both become ConflictError.
  */
-export async function upsertSharedFoundationRecord(
+async function saveSingleton(
   token: string,
+  collection: string,
+  slug: string,
+  existing: PBRecord | null,
+  fields: Record<string, unknown>,
+): Promise<PBRecord> {
+  const headers = { ...authHeaders(token), "Content-Type": "application/json" }
+  const res = existing
+    ? await fetch(recordsUrl(collection, existing.id), {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ ...fields, expected_updated: existing.updated }),
+      })
+    : await fetch(recordsUrl(collection), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ slug, ...fields }),
+      })
+  if (res.ok) return (await res.json()) as PBRecord
+  if (res.status === 409) throw new ConflictError(await pbErrorMessage(res))
+  const message = await pbErrorMessage(res)
+  if (!existing && res.status === 400) {
+    const filter = encodeURIComponent(`slug = "${escapeFilterValue(slug)}"`)
+    const check = await fetch(recordsUrl(collection, undefined, `perPage=1&fields=id&filter=${filter}`), { headers })
+    if (check.ok && ((await check.json()) as PBListResponse<PBRecord>).items.length > 0) {
+      throw new ConflictError(message)
+    }
+  }
+  throw new Error(message)
+}
+
+/** Saves the shared foundations catalog. See saveSingleton for conflicts. */
+export function saveSharedFoundationRecord(
+  token: string,
+  existing: PBRecord | null,
   fields: Omit<FoundationFields, "slug">,
 ): Promise<PBRecord> {
-  const existing = await findSharedFoundationRecord(token)
-  if (existing) {
-    return pbJson<PBRecord>(
-      recordsUrl("foundations", existing.id),
-      "PATCH",
-      token,
-      fields,
-    )
-  }
-  return pbJson<PBRecord>(recordsUrl("foundations"), "POST", token, {
-    slug: SHARED_FOUNDATIONS_SLUG,
-    ...fields,
-  })
+  return saveSingleton(token, "foundations", SHARED_FOUNDATIONS_SLUG, existing, { ...fields })
 }
 
 // ─── Component libraries (singleton meta + library_components rows) ──────────
@@ -776,23 +682,13 @@ export async function findSharedComponentLibraryRecord(
   return data.items[0] ?? null
 }
 
-export async function upsertSharedComponentLibraryRecord(
+/** Saves the shared component catalogue meta row. See saveSingleton for conflicts. */
+export function saveSharedComponentLibraryRecord(
   token: string,
+  existing: PBRecord | null,
   fields: Omit<ComponentLibraryMetaFields, "slug">,
 ): Promise<PBRecord> {
-  const existing = await findSharedComponentLibraryRecord(token)
-  if (existing) {
-    return pbJson<PBRecord>(
-      recordsUrl("component_libraries", existing.id),
-      "PATCH",
-      token,
-      fields,
-    )
-  }
-  return pbJson<PBRecord>(recordsUrl("component_libraries"), "POST", token, {
-    slug: SHARED_COMPONENT_LIBRARIES_SLUG,
-    ...fields,
-  })
+  return saveSingleton(token, "component_libraries", SHARED_COMPONENT_LIBRARIES_SLUG, existing, { ...fields })
 }
 
 export interface LibraryComponentFields {
@@ -824,7 +720,7 @@ export async function listLibraryComponentsByFileKey(
       recordsUrl(
         "library_components",
         undefined,
-        `page=${page}&perPage=200&filter=${filter}`,
+        `page=${page}&perPage=200&fields=id,key,name,kind,content_hash&filter=${filter}`,
       ),
       { headers: { ...authHeaders(token), "Content-Type": "application/json" } },
     )
@@ -906,19 +802,6 @@ export async function updateLibraryComponentRecord(
   )
 }
 
-export async function deleteLibraryComponentRecord(
-  token: string,
-  id: string,
-): Promise<void> {
-  const res = await fetch(recordsUrl("library_components", id), {
-    method: "DELETE",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-  })
-  if (!res.ok && res.status !== 404) {
-    throw new Error(await pbErrorMessage(res))
-  }
-}
-
 // ─── library_component_variants ──────────────────────────────────────────────
 
 export interface LibraryComponentVariantFields {
@@ -938,6 +821,8 @@ export interface LibraryComponentVariantFields {
 export async function listLibraryComponentVariants(
   token: string,
   libraryComponentId: string,
+  /** Comma-separated fields to return; the inspect JSON can be large. */
+  fields = "id,key,content_hash,is_default",
 ): Promise<PBRecord[]> {
   const filter = encodeURIComponent(
     `library_component = "${escapeFilterValue(libraryComponentId)}"`,
@@ -949,7 +834,7 @@ export async function listLibraryComponentVariants(
       recordsUrl(
         "library_component_variants",
         undefined,
-        `page=${page}&perPage=200&filter=${filter}`,
+        `page=${page}&perPage=200&fields=${encodeURIComponent(fields)}&filter=${filter}`,
       ),
       { headers: { ...authHeaders(token), "Content-Type": "application/json" } },
     )
@@ -961,91 +846,3 @@ export async function listLibraryComponentVariants(
   }
   return items
 }
-
-async function upsertLibraryComponentVariantMultipart(
-  token: string,
-  method: "POST" | "PATCH",
-  url: string,
-  fields: LibraryComponentVariantFields,
-  preview?: { bytes: Uint8Array; fileName: string },
-): Promise<PBRecord> {
-  if (!preview) {
-    return pbJson<PBRecord>(
-      url,
-      method,
-      token,
-      fields as unknown as Record<string, unknown>,
-    )
-  }
-
-  const boundary = randomBoundary()
-  const textFields: MultipartField[] = []
-  for (const [key, value] of Object.entries(fields)) {
-    if (value === undefined || value === null) continue
-    const serialized =
-      typeof value === "object" ? JSON.stringify(value) : String(value)
-    textFields.push({ name: key, value: serialized })
-  }
-  const body = buildMultipartBody(boundary, textFields, [
-    {
-      name: "preview",
-      fileName: preview.fileName,
-      contentType: "image/png",
-      bytes: preview.bytes,
-    },
-  ])
-
-  const res = await fetch(url, {
-    method,
-    headers: {
-      ...authHeaders(token),
-      "Content-Type": `multipart/form-data; boundary=${boundary}`,
-    },
-    body: body as unknown as BodyInit,
-  })
-  if (!res.ok) throw new Error(await pbErrorMessage(res))
-  return (await res.json()) as PBRecord
-}
-
-export async function createLibraryComponentVariantRecord(
-  token: string,
-  fields: LibraryComponentVariantFields,
-  preview?: { bytes: Uint8Array; fileName: string },
-): Promise<PBRecord> {
-  return upsertLibraryComponentVariantMultipart(
-    token,
-    "POST",
-    recordsUrl("library_component_variants"),
-    fields,
-    preview,
-  )
-}
-
-export async function updateLibraryComponentVariantRecord(
-  token: string,
-  id: string,
-  fields: LibraryComponentVariantFields,
-  preview?: { bytes: Uint8Array; fileName: string },
-): Promise<PBRecord> {
-  return upsertLibraryComponentVariantMultipart(
-    token,
-    "PATCH",
-    recordsUrl("library_component_variants", id),
-    fields,
-    preview,
-  )
-}
-
-export async function deleteLibraryComponentVariantRecord(
-  token: string,
-  id: string,
-): Promise<void> {
-  const res = await fetch(recordsUrl("library_component_variants", id), {
-    method: "DELETE",
-    headers: { ...authHeaders(token), "Content-Type": "application/json" },
-  })
-  if (!res.ok && res.status !== 404) {
-    throw new Error(await pbErrorMessage(res))
-  }
-}
-
