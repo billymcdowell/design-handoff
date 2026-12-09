@@ -176,7 +176,9 @@ function ProjectCard({
         </div>
       </CardHeader>
       <CardFooter className="text-muted-foreground flex items-center justify-between text-xs">
-        <span>{project.frame_count ?? 0} frames</span>
+        <span>
+          {project.frame_count ?? 0} {project.frame_count === 1 ? "frame" : "frames"}
+        </span>
         <span>{format(new Date(project.created), "MMM d, yyyy")}</span>
       </CardFooter>
     </Card>
