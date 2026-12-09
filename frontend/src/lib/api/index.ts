@@ -1,15 +1,14 @@
+import { ClientResponseError } from "pocketbase"
 import { pb } from "../pocketbase"
 import { currentUserId } from "../auth"
 import { framesByNameFilter, projectFilter, escapeFilterValue } from "../pb-filter"
 import { removeFoundationSourceFromData } from "@/features/foundations/catalog"
 import { removeComponentLibrarySourceFromData } from "@/features/components/catalog"
 import type {
-  ComponentLibrariesData,
   ComponentLibrary,
   Feedback,
   FeedbackType,
   Foundation,
-  FoundationsData,
   Frame,
   Layer,
   LayerDetail,
@@ -280,27 +279,52 @@ export async function getSharedFoundations(): Promise<Foundation | null> {
   }
 }
 
-export async function updateFoundationRecord(
-  id: string,
-  body: {
-    data: FoundationsData
-    variables_count: number
-    styles_count: number
-  },
-): Promise<Foundation> {
-  return await pb.collection("foundations").update<Foundation>(id, body)
+/** Attempts at a read–merge–write of a shared row before giving up. */
+const MAX_SAVE_ATTEMPTS = 3
+
+/** The server refused a write because someone else saved first (see main.pb.js). */
+function isConflict(err: unknown): boolean {
+  return err instanceof ClientResponseError && err.status === 409
+}
+
+/**
+ * Apply `change` to a shared row and save it, sending the `updated` time it
+ * was read at. If the plugin or another tab saved in between, re-read the
+ * row and apply the change again rather than overwrite their work.
+ * `change` returns null when there is nothing to save.
+ */
+async function saveShared<T extends { id: string; updated: string }>(
+  collection: string,
+  row: T,
+  change: (current: T) => Record<string, unknown> | null,
+): Promise<T> {
+  let current = row
+  for (let attempt = 1; ; attempt++) {
+    const body = change(current)
+    if (!body) return current
+    try {
+      return await pb
+        .collection(collection)
+        .update<T>(current.id, { ...body, expected_updated: current.updated })
+    } catch (err) {
+      if (!isConflict(err) || attempt >= MAX_SAVE_ATTEMPTS) throw err
+      current = await pb.collection(collection).getOne<T>(current.id, { requestKey: null })
+    }
+  }
 }
 
 export async function removeFoundationSource(
   foundation: Foundation,
   fileKey: string,
 ): Promise<Foundation> {
-  const result = removeFoundationSourceFromData(foundation.data, fileKey)
-  if (!result.historyEntry) return foundation
-  return await updateFoundationRecord(foundation.id, {
-    data: result.data,
-    variables_count: result.counts.variables_count,
-    styles_count: result.counts.styles_count,
+  return saveShared("foundations", foundation, (current) => {
+    const result = removeFoundationSourceFromData(current.data, fileKey)
+    if (!result.historyEntry) return null
+    return {
+      data: result.data,
+      variables_count: result.counts.variables_count,
+      styles_count: result.counts.styles_count,
+    }
   })
 }
 
@@ -382,36 +406,47 @@ export async function listLibraryComponentVariants(
     })
 }
 
-export async function updateComponentLibraryRecord(
-  id: string,
-  body: {
-    data: ComponentLibrariesData
-    components_count: number
-  },
-): Promise<ComponentLibrary> {
-  return await pb.collection("component_libraries").update<ComponentLibrary>(id, body)
+/** Requests per /api/batch call (settings.batch.maxRequests is 50). */
+const BATCH_SIZE = 50
+
+/** Delete the library component rows with these keys (their variants cascade). */
+async function deleteLibraryComponentsByKeys(keys: string[]): Promise<void> {
+  const ids: string[] = []
+  for (let i = 0; i < keys.length; i += KEY_FILTER_CHUNK) {
+    const chunk = keys.slice(i, i + KEY_FILTER_CHUNK)
+    const rows = await pb.collection("library_components").getFullList<{ id: string }>({
+      filter: chunk.map((key) => `key = "${escapeFilterValue(key)}"`).join(" || "),
+      fields: "id",
+      requestKey: null,
+    })
+    ids.push(...rows.map((r) => r.id))
+  }
+  for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+    const batch = pb.createBatch()
+    for (const id of ids.slice(i, i + BATCH_SIZE)) {
+      batch.collection("library_components").delete(id)
+    }
+    await batch.send({ requestKey: null })
+  }
 }
 
+/**
+ * Remove one Figma file's components from the catalogue. The catalogue row is
+ * saved first (conflict-safe), then the file's component rows are deleted.
+ */
 export async function removeComponentLibrarySource(
   library: ComponentLibrary,
   fileKey: string,
 ): Promise<ComponentLibrary> {
-  const result = removeComponentLibrarySourceFromData(library.data, fileKey)
-  if (!result.historyEntry) return library
-
-  for (const key of result.deleteKeys) {
-    try {
-      const row = await getLibraryComponentByKey(key)
-      if (row) await pb.collection("library_components").delete(row.id)
-    } catch {
-      /* best-effort cleanup */
-    }
-  }
-
-  return await updateComponentLibraryRecord(library.id, {
-    data: result.data,
-    components_count: result.componentsCount,
+  let deleteKeys: string[] = []
+  const saved = await saveShared("component_libraries", library, (current) => {
+    const result = removeComponentLibrarySourceFromData(current.data, fileKey)
+    deleteKeys = result.deleteKeys
+    if (!result.historyEntry) return null
+    return { data: result.data, components_count: result.componentsCount }
   })
+  if (deleteKeys.length > 0) await deleteLibraryComponentsByKeys(deleteKeys)
+  return saved
 }
 
 export interface ComponentUsage {

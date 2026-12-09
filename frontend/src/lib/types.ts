@@ -161,6 +161,8 @@ export interface Foundation extends RecordModel {
   data: FoundationsData
   variables_count: number
   styles_count: number
+  /** Sent back as `expected_updated` so a stale write is refused. */
+  updated: string
 }
 
 /** Token / style ref bound on a synced library component. */
@@ -274,6 +276,8 @@ export interface ComponentLibrary extends RecordModel {
   slug: string
   data: ComponentLibrariesData
   components_count: number
+  /** Sent back as `expected_updated` so a stale write is refused. */
+  updated: string
 }
 
 export type FoundationCategory =

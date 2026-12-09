@@ -104,26 +104,33 @@ describe("frames", () => {
 })
 
 describe("shared rows", () => {
-  test("a stale foundations write gets 409, a fresh one succeeds", async () => {
-    const created = await server.api("/api/collections/foundations/records", {
-      method: "POST",
-      token: designer.token,
-      json: { slug: "default", data: { version: 2 }, variables_count: 0, styles_count: 0 },
+  const sharedRows = [
+    ["foundations", { slug: "default", data: { version: 2 }, variables_count: 0, styles_count: 0 }, "variables_count"],
+    ["component_libraries", { slug: "default", data: { version: 1, sources: {}, history: [] }, components_count: 0 }, "components_count"],
+  ]
+  for (const [collection, row, counter] of sharedRows) {
+    test(`a stale ${collection} write gets 409, a fresh one succeeds`, async () => {
+      const created = await server.api(`/api/collections/${collection}/records`, {
+        method: "POST",
+        token: designer.token,
+        json: row,
+      })
+      assert.equal(created.status, 200, JSON.stringify(created.body))
+      assert.ok(created.body.updated, "rows need an updated time for the check")
+      const first = await server.api(`/api/collections/${collection}/records/${created.body.id}`, {
+        method: "PATCH",
+        token: designer.token,
+        json: { [counter]: 1, expected_updated: created.body.updated },
+      })
+      assert.equal(first.status, 200, JSON.stringify(first.body))
+      const stale = await server.api(`/api/collections/${collection}/records/${created.body.id}`, {
+        method: "PATCH",
+        token: designer.token,
+        json: { [counter]: 2, expected_updated: created.body.updated },
+      })
+      assert.equal(stale.status, 409)
     })
-    assert.equal(created.status, 200, JSON.stringify(created.body))
-    const first = await server.api(`/api/collections/foundations/records/${created.body.id}`, {
-      method: "PATCH",
-      token: designer.token,
-      json: { variables_count: 1, expected_updated: created.body.updated },
-    })
-    assert.equal(first.status, 200, JSON.stringify(first.body))
-    const stale = await server.api(`/api/collections/foundations/records/${created.body.id}`, {
-      method: "PATCH",
-      token: designer.token,
-      json: { variables_count: 2, expected_updated: created.body.updated },
-    })
-    assert.equal(stale.status, 409)
-  })
+  }
 })
 
 describe("tokens", () => {
