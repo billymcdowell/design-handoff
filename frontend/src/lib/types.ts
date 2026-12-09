@@ -58,6 +58,60 @@ export interface Frame extends RecordModel {
   }
 }
 
+/** A Figma variable or style a layer uses. */
+export type TokenRef = {
+  id: string
+  name: string
+  /** CSS variable the foundations export defines, e.g. "--brand-primary".
+   *  Missing on layers published by older plugins. */
+  cssVar?: string
+}
+
+/** Layer styles as the plugin publishes them. Older plugins sent fewer
+ *  fields, so everything is optional. */
+export type LayerStyles = {
+  /** A single solid colour. Absent when the layer has no fill. */
+  backgroundColor?: string
+  /** CSS `background` for gradients or stacked fills. */
+  background?: string
+  /** The layer has an image or video fill. */
+  imageFill?: boolean
+  borderRadius?: string
+  borderWidth?: string
+  borderColor?: string
+  borderStyle?: "solid" | "dashed"
+  /** Where Figma draws the stroke. Outside and centre strokes are `outline` in code. */
+  strokeAlign?: "INSIDE" | "OUTSIDE" | "CENTER"
+  boxShadow?: string
+  textShadow?: string
+  filter?: string
+  backdropFilter?: string
+  /** e.g. "rotate(-15deg)" for a rotated layer. */
+  transform?: string
+  opacity?: number
+  effects?: Array<{
+    type: string
+    name: string
+    properties: Array<{ label: string; value: string }>
+  }>
+  backgroundColorToken?: TokenRef
+  borderColorToken?: TokenRef
+  effectStyle?: TokenRef
+}
+
+/** One run of text in a text layer with mixed styles. */
+export type TextSegment = {
+  characters: string
+  fontFamily: string
+  fontSize: string
+  fontWeight: number
+  lineHeight: string
+  letterSpacing: string
+  color: string
+  textDecoration: string
+  textTransform: string
+}
+
 export interface Layer extends RecordModel {
   frame: string
   parent?: string
@@ -95,22 +149,7 @@ export interface LayerDetail extends RecordModel {
       vertical: string
     }
   }
-  styles?: {
-    backgroundColor?: string
-    borderRadius?: string
-    borderWidth?: string
-    borderColor?: string
-    boxShadow?: string
-    opacity?: number
-    effects?: Array<{
-      type: string
-      name: string
-      properties: Array<{ label: string; value: string }>
-    }>
-    backgroundColorToken?: { id: string; name: string }
-    borderColorToken?: { id: string; name: string }
-    effectStyle?: { id: string; name: string }
-  }
+  styles?: LayerStyles
   typography?: {
     fontFamily?: string
     fontSize?: string
@@ -125,8 +164,11 @@ export interface LayerDetail extends RecordModel {
     text?: string
     content?: string
     value?: string
-    textStyle?: { id: string; name: string }
-    colorToken?: { id: string; name: string }
+    textStyle?: TokenRef
+    colorToken?: TokenRef
+    /** Each differently styled run, when the text mixes styles. The fields
+     *  above then describe the longest run. */
+    segments?: TextSegment[]
   } | null
   code?: { css?: string; tailwind?: string; react?: string }
   component?: {

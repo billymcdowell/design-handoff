@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLayerDetails, useLibraryComponent } from "@/hooks/data"
 import { transformLayerDetail, type TransformedLayerDetail } from "@/lib/transforms"
-import type { Layer } from "@/lib/types"
+import type { Layer, TextSegment, TokenRef } from "@/lib/types"
 import { copyToClipboard } from "@/lib/clipboard"
 import { buildFigmaNodeUrl } from "@/lib/figma-url"
 
@@ -200,12 +200,15 @@ function LayoutTab({ layer }: { layer: TransformedLayerDetail }) {
           <PropertyItem label="Y" value={`${layer.layout.position.y}px`} />
         </div>
       </Section>
-      <Section title="Dimensions">
+      <Section title={layer.styles.transform ? "Bounding box" : "Dimensions"}>
         <div className="grid grid-cols-2 gap-2">
           <PropertyItem label="W" value={`${layer.layout.dimensions.width}px`} />
           <PropertyItem label="H" value={`${layer.layout.dimensions.height}px`} />
         </div>
       </Section>
+      {layer.styles.transform && (
+        <PropertyItem label="Transform" value={layer.styles.transform} />
+      )}
       {auto && (
         <Section title="Auto Layout">
           <div className="space-y-2">
@@ -266,86 +269,74 @@ function LayoutTab({ layer }: { layer: TransformedLayerDetail }) {
   )
 }
 
+const STROKE_POSITIONS = { INSIDE: "Inside", OUTSIDE: "Outside", CENTER: "Center" }
+
 function StyleTab({ layer }: { layer: TransformedLayerDetail }) {
+  const styles = layer.styles
+  const fill = styles.background ?? styles.backgroundColor
+  const radius = styles.borderRadius && styles.borderRadius !== "0px" ? styles.borderRadius : undefined
+  const border = styles.borderWidth && styles.borderWidth !== "0px" ? styles.borderWidth : undefined
+  const opacity = styles.opacity !== undefined && styles.opacity !== 1 ? styles.opacity : undefined
+  const effects = styles.effects ?? []
+
+  if (
+    !fill && !styles.imageFill && !radius && !border && opacity === undefined &&
+    effects.length === 0 && !styles.boxShadow && !styles.effectStyle
+  ) {
+    return <p className="text-muted-foreground text-sm">No fill, border or effects.</p>
+  }
+
   return (
     <div className="space-y-4">
-      {layer.styles.backgroundColor && (
+      {(fill || styles.imageFill) && (
         <Section title="Background">
           <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <div
-                className="border-border h-8 w-8 rounded border"
-                style={{ backgroundColor: layer.styles.backgroundColor }}
-              />
-              <span className="font-mono text-sm">{layer.styles.backgroundColor}</span>
-            </div>
-            {layer.styles.backgroundColorToken && (
-              <TokenLabel
-                label="Variable"
-                name={layer.styles.backgroundColorToken.name}
-                tokenId={layer.styles.backgroundColorToken.id}
-              />
+            {fill && (
+              <div className="flex items-center gap-2">
+                <div
+                  className="border-border h-8 w-8 shrink-0 rounded border"
+                  style={{ background: fill }}
+                />
+                <span className="min-w-0 font-mono text-sm break-all">{fill}</span>
+              </div>
+            )}
+            {styles.imageFill && <PropertyItem label="Image" value="Image fill" />}
+            {styles.backgroundColorToken && (
+              <TokenLabel label="Variable" token={styles.backgroundColorToken} />
             )}
           </div>
         </Section>
       )}
-      {layer.styles.borderRadius && layer.styles.borderRadius !== "0px" && (
-        <PropertyItem label="Border Radius" value={layer.styles.borderRadius} />
+      {radius && <PropertyItem label="Border Radius" value={radius} />}
+      {border && (
+        <Section title="Border">
+          <div className="space-y-2">
+            <PropertyItem label="Width" value={border} />
+            {styles.borderStyle && styles.borderStyle !== "solid" && (
+              <PropertyItem label="Style" value={styles.borderStyle} />
+            )}
+            {styles.strokeAlign && (
+              <PropertyItem label="Position" value={STROKE_POSITIONS[styles.strokeAlign]} />
+            )}
+            {styles.borderColor && <ColorItem label="Color" color={styles.borderColor} />}
+            {styles.borderColorToken && (
+              <TokenLabel label="Variable" token={styles.borderColorToken} />
+            )}
+          </div>
+        </Section>
       )}
-      {layer.styles.borderWidth && layer.styles.borderWidth !== "0px" && (
-        <div className="space-y-2">
-          <PropertyItem label="Border Width" value={layer.styles.borderWidth} />
-          {layer.styles.borderColor && (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground text-xs">Color</span>
-                <div
-                  className="border-border h-4 w-4 rounded border"
-                  style={{ backgroundColor: layer.styles.borderColor }}
-                />
-                <span className="font-mono text-sm">{layer.styles.borderColor}</span>
-              </div>
-              {layer.styles.borderColorToken && (
-                <TokenLabel
-                  label="Variable"
-                  name={layer.styles.borderColorToken.name}
-                  tokenId={layer.styles.borderColorToken.id}
-                />
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {layer.styles.effects && layer.styles.effects.length > 0 ? (
+      {effects.length > 0 ? (
         <Section title="Effects">
           <div className="space-y-3">
-            {layer.styles.effectStyle && (
-              <TokenLabel
-                label="Effect Style"
-                name={layer.styles.effectStyle.name}
-                tokenId={layer.styles.effectStyle.id}
-              />
-            )}
-            {layer.styles.effects.map((effect, index) => (
+            {styles.effectStyle && <TokenLabel label="Effect Style" token={styles.effectStyle} />}
+            {effects.map((effect, index) => (
               <div key={`${effect.type}-${index}`} className="space-y-2">
                 <h5 className="text-sm font-medium">{effect.name}</h5>
                 {effect.properties.length > 0 && (
                   <div className="space-y-1.5">
                     {effect.properties.map((prop) =>
                       prop.label === "Color" || prop.label === "Secondary" ? (
-                        <div
-                          key={prop.label}
-                          className="bg-muted/50 flex items-center justify-between rounded-md px-3 py-2"
-                        >
-                          <span className="text-muted-foreground text-xs">{prop.label}</span>
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="border-border h-4 w-4 rounded border"
-                              style={{ backgroundColor: prop.value }}
-                            />
-                            <span className="font-mono text-sm">{prop.value}</span>
-                          </div>
-                        </div>
+                        <ColorItem key={prop.label} label={prop.label} color={prop.value} />
                       ) : (
                         <PropertyItem key={prop.label} label={prop.label} value={prop.value} />
                       )
@@ -357,30 +348,14 @@ function StyleTab({ layer }: { layer: TransformedLayerDetail }) {
           </div>
         </Section>
       ) : (
+        // Layers published before effects were listed one by one.
         <>
-          {layer.styles.boxShadow && (
-            <div className="space-y-2">
-              <PropertyItem label="Drop shadow" value={layer.styles.boxShadow} />
-              {layer.styles.effectStyle && (
-                <TokenLabel
-                  label="Effect Style"
-                  name={layer.styles.effectStyle.name}
-                  tokenId={layer.styles.effectStyle.id}
-                />
-              )}
-            </div>
-          )}
-          {!layer.styles.boxShadow && layer.styles.effectStyle && (
-            <TokenLabel
-              label="Effect Style"
-              name={layer.styles.effectStyle.name}
-              tokenId={layer.styles.effectStyle.id}
-            />
-          )}
+          {styles.boxShadow && <PropertyItem label="Drop shadow" value={styles.boxShadow} />}
+          {styles.effectStyle && <TokenLabel label="Effect Style" token={styles.effectStyle} />}
         </>
       )}
-      {layer.styles.opacity !== undefined && layer.styles.opacity !== 1 && (
-        <PropertyItem label="Opacity" value={`${layer.styles.opacity * 100}%`} />
+      {opacity !== undefined && (
+        <PropertyItem label="Opacity" value={`${Math.round(opacity * 1000) / 10}%`} />
       )}
     </div>
   )
@@ -393,13 +368,7 @@ function TypographyTab({
 }) {
   return (
     <div className="space-y-4">
-      {typography.textStyle && (
-        <TokenLabel
-          label="Text Style"
-          name={typography.textStyle.name}
-          tokenId={typography.textStyle.id}
-        />
-      )}
+      {typography.textStyle && <TokenLabel label="Text Style" token={typography.textStyle} />}
       {typography.characters && (
         <Section title="Content">
           <div className="bg-muted/50 rounded-md px-3 py-2">
@@ -425,13 +394,7 @@ function TypographyTab({
             />
             <span className="font-mono text-sm">{typography.color}</span>
           </div>
-          {typography.colorToken && (
-            <TokenLabel
-              label="Variable"
-              name={typography.colorToken.name}
-              tokenId={typography.colorToken.id}
-            />
-          )}
+          {typography.colorToken && <TokenLabel label="Variable" token={typography.colorToken} />}
         </div>
       </Section>
       <PropertyItem label="Text Align" value={typography.textAlign} />
@@ -441,6 +404,42 @@ function TypographyTab({
       {typography.textTransform && typography.textTransform !== "none" && (
         <PropertyItem label="Transform" value={typography.textTransform} />
       )}
+      {typography.segments && typography.segments.length > 1 && (
+        <Section title="Mixed styles">
+          <p className="text-muted-foreground mb-2 text-xs">
+            The values above are for the longest run of text.
+          </p>
+          <div className="space-y-1.5">
+            {typography.segments.map((segment, index) => (
+              <SegmentItem key={index} segment={segment} />
+            ))}
+          </div>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+function SegmentItem({ segment }: { segment: TextSegment }) {
+  const extras = [
+    segment.lineHeight !== "normal" && `line-height ${segment.lineHeight}`,
+    segment.letterSpacing !== "0px" && `tracking ${segment.letterSpacing}`,
+    segment.textDecoration !== "none" && segment.textDecoration,
+    segment.textTransform !== "none" && segment.textTransform,
+  ].filter(Boolean)
+  return (
+    <div className="bg-muted/50 space-y-1 rounded-md px-3 py-2">
+      <p className="truncate text-sm">{segment.characters}</p>
+      <div className="text-muted-foreground flex items-start gap-1.5 font-mono text-xs">
+        <span
+          className="border-border mt-0.5 size-3 shrink-0 rounded-sm border"
+          style={{ backgroundColor: segment.color }}
+        />
+        <span className="min-w-0 break-words">
+          {segment.fontFamily} {segment.fontSize} {segment.fontWeight} {segment.color}
+          {extras.length > 0 && ` · ${extras.join(" · ")}`}
+        </span>
+      </div>
     </div>
   )
 }
@@ -490,29 +489,39 @@ function PropertyItem({ label, value }: { label: string; value: string }) {
   )
 }
 
-function TokenLabel({
-  label,
-  name,
-  tokenId,
-}: {
-  label: string
-  name: string
-  tokenId?: string
-}) {
+function ColorItem({ label, color }: { label: string; color: string }) {
   return (
     <div className="bg-muted/50 flex items-center justify-between gap-2 rounded-md px-3 py-2">
-      <span className="text-muted-foreground shrink-0 text-xs">{label}</span>
-      {tokenId ? (
+      <span className="text-muted-foreground text-xs">{label}</span>
+      <div className="flex min-w-0 items-center gap-2">
+        <div
+          className="border-border h-4 w-4 shrink-0 rounded border"
+          style={{ backgroundColor: color }}
+        />
+        <span className="truncate font-mono text-sm">{color}</span>
+      </div>
+    </div>
+  )
+}
+
+function TokenLabel({ label, token }: { label: string; token: TokenRef }) {
+  return (
+    <div className="bg-muted/50 flex items-start justify-between gap-2 rounded-md px-3 py-2">
+      <span className="text-muted-foreground shrink-0 pt-0.5 text-xs">{label}</span>
+      <div className="flex min-w-0 flex-col items-end text-right">
         <Link
-          to={`/foundations?token=${encodeURIComponent(tokenId)}`}
-          className="text-primary font-mono text-sm break-all text-right underline-offset-2 hover:underline"
+          to={`/foundations?token=${encodeURIComponent(token.id)}`}
+          className="text-primary font-mono text-sm break-all underline-offset-2 hover:underline"
           title="Open in Foundations"
         >
-          {name}
+          {token.name}
         </Link>
-      ) : (
-        <span className="font-mono text-sm break-all text-right">{name}</span>
-      )}
+        {token.cssVar && (
+          <span className="text-muted-foreground font-mono text-xs break-all">
+            var({token.cssVar})
+          </span>
+        )}
+      </div>
     </div>
   )
 }
