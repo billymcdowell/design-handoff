@@ -74,4 +74,29 @@ cronAdd("cleanup_oauth_sessions", "* * * * *", () => {
 // Important: a custom catch-all that only calls e.next() for dotted paths
 // intercepts PocketBase's built-in static handler and returns empty 200s
 // (no Content-Type) for JS/CSS — which browsers reject as MIME failures.
-routerAdd("GET", "/{path...}", $apis.static(`${__hooks}/../pb_public`, true))
+//
+// The build is served gzipped. Vite fingerprints /assets/* file names, so those
+// are cached for a year; index.html and client routes always revalidate so a
+// new deploy is picked up. A missing asset falls back to index.html, which
+// must not be cached as immutable, hence the stat.
+routerAdd(
+  "GET",
+  "/{path...}",
+  $apis.static(`${__hooks}/../pb_public`, true),
+  $apis.gzip(),
+  (e) => {
+    const path = e.request.url.path
+    let fingerprinted = false
+    if (path.startsWith("/assets/")) {
+      try {
+        fingerprinted = !$os.stat(`${__hooks}/../pb_public${path}`).isDir()
+      } catch (_) {
+        /* not a built file */
+      }
+    }
+    e.response
+      .header()
+      .set("Cache-Control", fingerprinted ? "public, max-age=31536000, immutable" : "no-cache")
+    return e.next()
+  },
+)
