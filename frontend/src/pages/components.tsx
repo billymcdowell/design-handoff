@@ -10,14 +10,12 @@ import {
   useSharedComponentLibrary,
 } from "@/hooks/data"
 import { removeComponentLibrarySource } from "@/lib/api"
-import { isPocketBaseSuperuser } from "@/lib/auth"
 import { libraryComponentPreviewSrc } from "@/lib/files"
-import { pb } from "@/lib/pocketbase"
+import { useAuth } from "@/providers/auth-provider"
 import type {
   ComponentLibraryHistoryEntry,
   ComponentLibrarySource,
   LibraryComponent,
-  User,
 } from "@/lib/types"
 import {
   Accordion,
@@ -37,14 +35,9 @@ function formatWhen(iso: string): string {
   })
 }
 
-function canEditComponents(): boolean {
-  const record = pb.authStore.record as User | null
-  if (!record) return false
-  if (isPocketBaseSuperuser(record)) return true
-  return record.role === "designer"
-}
 
 export default function ComponentsPage() {
+  const { canManage } = useAuth()
   const {
     data: library,
     isLoading: loadingMeta,
@@ -103,7 +96,7 @@ export default function ComponentsPage() {
   }, [list])
 
   async function handleRemoveSource(source: ComponentLibrarySource) {
-    if (!library || !canEditComponents()) return
+    if (!library || !canManage) return
     setRemovingKey(source.fileKey)
     try {
       await removeComponentLibrarySource(library, source.fileKey)
@@ -172,7 +165,7 @@ export default function ComponentsPage() {
                         {formatWhen(source.updatedAt)}
                       </p>
                     </div>
-                    {canEditComponents() && (
+                    {canManage && (
                       <Button
                         variant="ghost"
                         size="sm"

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomBytes } from "node:crypto"
 import { after, before, describe, test } from "node:test"
 import { PASSWORD, startServer } from "./helpers.mjs"
 
@@ -71,6 +72,66 @@ describe("content rules", () => {
 
     const guestList = await server.api("/api/collections/projects/records")
     assert.equal(guestList.body.totalItems, 0)
+  })
+})
+
+describe("plugin sign-in relay", () => {
+  const secret = () => randomBytes(32).toString("hex")
+
+  test("the collection can't be reached through the records API", async () => {
+    const dev = await server.createUser("dev-relay-api@example.com", "developer")
+    for (const token of [undefined, dev.token]) {
+      const list = await server.api("/api/collections/oauth_sessions/records", { token })
+      assert.equal(list.status, 403)
+      const create = await server.api("/api/collections/oauth_sessions/records", { method: "POST", token, json: {} })
+      assert.notEqual(create.status, 200)
+    }
+  })
+
+  test("full flow: start, show code, approve, claim once", async () => {
+    const user = await server.createUser("relay@example.com", "designer")
+    const s = secret()
+
+    const start = await server.api("/api/plugin-auth/sessions", { method: "POST", json: { secret: s } })
+    assert.equal(start.status, 200, JSON.stringify(start.body))
+    assert.match(start.body.code, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/)
+    const id = start.body.id
+
+    const shown = await server.api(`/api/plugin-auth/sessions/${id}`)
+    assert.equal(shown.status, 200)
+    assert.equal(shown.body.code, start.body.code)
+    assert.equal(shown.body.secret_hash, undefined)
+
+    const pending = await server.api(`/api/plugin-auth/sessions/${id}/claim`, { method: "POST", json: { secret: s } })
+    assert.equal(pending.status, 202)
+
+    const guestComplete = await server.api(`/api/plugin-auth/sessions/${id}/complete`, { method: "POST" })
+    assert.equal(guestComplete.status, 401)
+
+    const complete = await server.api(`/api/plugin-auth/sessions/${id}/complete`, { method: "POST", token: user.token })
+    assert.equal(complete.status, 200, JSON.stringify(complete.body))
+
+    const again = await server.api(`/api/plugin-auth/sessions/${id}/complete`, { method: "POST", token: user.token })
+    assert.equal(again.status, 404)
+
+    const wrong = await server.api(`/api/plugin-auth/sessions/${id}/claim`, { method: "POST", json: { secret: secret() } })
+    assert.equal(wrong.status, 404)
+
+    const claim = await server.api(`/api/plugin-auth/sessions/${id}/claim`, { method: "POST", json: { secret: s } })
+    assert.equal(claim.status, 200, JSON.stringify(claim.body))
+    assert.equal(claim.body.record.id, user.record.id)
+    assert.equal(claim.body.record.email, "relay@example.com")
+
+    const refresh = await server.api("/api/collections/users/auth-refresh", { method: "POST", token: claim.body.token })
+    assert.equal(refresh.status, 200)
+
+    const reclaim = await server.api(`/api/plugin-auth/sessions/${id}/claim`, { method: "POST", json: { secret: s } })
+    assert.equal(reclaim.status, 404)
+  })
+
+  test("rejects short secrets", async () => {
+    const res = await server.api("/api/plugin-auth/sessions", { method: "POST", json: { secret: "short" } })
+    assert.equal(res.status, 400)
   })
 })
 

@@ -42,48 +42,7 @@ onRecordAuthWithOAuth2Request((e) => {
   e.next()
 }, "users")
 
-// oauth_sessions: never accept a token on create (plugin only opens an empty
-// relay). Prevents planting a forged JWT without completing Microsoft login.
-onRecordCreate((e) => {
-  e.record.set("token", "")
-  e.next()
-}, "oauth_sessions")
-
-// oauth_sessions: single-use — reject updates once a token is already set.
-onRecordUpdate((e) => {
-  const previous = e.record.original()
-  if (previous && previous.getString("token")) {
-    throw new BadRequestError("OAuth session already consumed.")
-  }
-  e.next()
-}, "oauth_sessions")
-
-// Expire abandoned oauth_sessions (~5 min TTL). Runs every minute.
-cronAdd("cleanup_oauth_sessions", "* * * * *", () => {
-  const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString().replace("T", " ")
-  try {
-    const records = $app.findRecordsByFilter(
-      "oauth_sessions",
-      "created < {:cutoff}",
-      "",
-      200,
-      0,
-      { cutoff },
-    )
-    for (const record of records) {
-      try {
-        $app.delete(record)
-      } catch (_) {
-        /* ignore per-record failures */
-      }
-    }
-  } catch (_) {
-    /* collection may not exist yet during first boot */
-  }
-})
-
-// projects.frame_count counts screens, not versions, and follows deletes. The
-// plugin still bumps it on publish; these hooks correct it as frames land.
+// projects.frame_count counts screens, not versions, and follows deletes.
 onRecordAfterCreateSuccess((e) => {
   require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
   e.next()

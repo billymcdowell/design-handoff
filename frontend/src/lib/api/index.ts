@@ -1,5 +1,5 @@
 import { pb } from "../pocketbase"
-import { resolveOwnerUserId } from "../auth"
+import { currentUserId } from "../auth"
 import { framesByNameFilter, projectFilter, escapeFilterValue } from "../pb-filter"
 import { removeFoundationSourceFromData } from "@/features/foundations/catalog"
 import { removeComponentLibrarySourceFromData } from "@/features/components/catalog"
@@ -40,7 +40,7 @@ export async function createUserProject(data: {
   figma_file_url?: string
   frame_count?: number
 }): Promise<Project> {
-  const owner = await resolveOwnerUserId({ createIfMissing: true })
+  const owner = currentUserId()
   return pb.collection("projects").create<Project>({
     owner,
     name: data.name ?? "Untitled",
@@ -543,7 +543,7 @@ export async function createFeedback(data: {
   message: string
   page?: string
 }): Promise<Feedback> {
-  const author = await resolveOwnerUserId({ createIfMissing: true })
+  const author = currentUserId()
   return pb.collection("feedback").create<Feedback>({
     author,
     type: data.type,

@@ -1,128 +1,87 @@
 import { useEffect, useState } from "react"
-import { useSearchParams } from "react-router"
+import { useNavigate, useSearchParams } from "react-router"
 import { CheckCircle2, Loader2, XCircle } from "lucide-react"
 import { pb } from "@/lib/pocketbase"
-import {
-  OAUTH_STORAGE_KEY,
-  type StoredOauth,
-} from "@/lib/oauth-relay"
+import { USERS_COLLECTION } from "@/lib/auth"
+import { approvePluginSession, OAUTH_STORAGE_KEY, type StoredOauth } from "@/lib/oauth-relay"
+
+/** React StrictMode runs effects twice in development; a code can be exchanged once. */
+let exchangedCode: string | null = null
+
+function readStored(): StoredOauth | null {
+  try {
+    const raw = sessionStorage.getItem(OAUTH_STORAGE_KEY)
+    return raw ? (JSON.parse(raw) as StoredOauth) : null
+  } catch {
+    return null
+  }
+}
 
 /**
- * Microsoft redirects here with ?code=&state=. Exchanges the code via
- * PocketBase, writes the JWT into oauth_sessions/{session}, and tells the
- * user they can close the tab (the plugin is polling that record).
+ * Microsoft redirects here with ?code=&state=. Exchanges the code with
+ * PocketBase, then either approves the plugin session started on
+ * /oauth/start or continues to the page the person signed in from.
  */
 export default function OauthCallbackPage() {
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
   const [status, setStatus] = useState<"working" | "done" | "error">("working")
   const [message, setMessage] = useState("Completing Microsoft sign-in…")
 
   useEffect(() => {
-    let cancelled = false
+    const code = searchParams.get("code")
+    const state = searchParams.get("state")
+    const oauthError = searchParams.get("error")
+    if (code && code === exchangedCode) return
+    exchangedCode = code
+
+    function fail(text: string) {
+      sessionStorage.removeItem(OAUTH_STORAGE_KEY)
+      setStatus("error")
+      setMessage(text)
+    }
 
     async function finish() {
-      const code = searchParams.get("code")
-      const state = searchParams.get("state")
-      const oauthError = searchParams.get("error")
-      const oauthErrorDesc = searchParams.get("error_description")
-
       if (oauthError) {
-        setStatus("error")
-        setMessage(oauthErrorDesc || oauthError || "Microsoft sign-in was cancelled.")
-        sessionStorage.removeItem(OAUTH_STORAGE_KEY)
-        return
+        return fail(searchParams.get("error_description") || oauthError || "Microsoft sign-in was cancelled.")
       }
-
-      if (!code || !state) {
-        setStatus("error")
-        setMessage("Missing authorization code. Try signing in again from the plugin.")
-        return
+      const stored = readStored()
+      if (!code || !state || !stored?.codeVerifier || !stored.redirectUrl) {
+        return fail("Sign-in expired or was opened in a different browser. Start again.")
       }
-
-      let stored: StoredOauth | null = null
-      try {
-        const raw = sessionStorage.getItem(OAUTH_STORAGE_KEY)
-        if (raw) stored = JSON.parse(raw) as StoredOauth
-      } catch {
-        stored = null
-      }
-
-      if (!stored?.session || !stored.codeVerifier || !stored.redirectUrl) {
-        setStatus("error")
-        setMessage(
-          "Sign-in session expired or was opened in a different browser. Start again from the Figma plugin.",
-        )
-        return
-      }
-
       if (stored.state !== state) {
-        setStatus("error")
-        setMessage("OAuth state mismatch. Start again from the Figma plugin.")
-        sessionStorage.removeItem(OAUTH_STORAGE_KEY)
-        return
+        return fail("Sign-in state didn't match. Start again.")
       }
-
       try {
-        const authData = await pb.collection("users").authWithOAuth2Code(
-          stored.provider || "microsoft",
-          code,
-          stored.codeVerifier,
-          stored.redirectUrl,
-          // New Microsoft users are provisioned as developer (hook also defaults).
-          { emailVisibility: true },
-        )
-
-        const token = authData.token || pb.authStore.token
-        if (!token) {
-          throw new Error("PocketBase did not return an auth token.")
-        }
-
-        await pb.collection("oauth_sessions").update(stored.session, { token })
-
-        // Clear the browser auth store — this tab only relays the token to
-        // the plugin; it is not a web-app login session.
-        pb.authStore.clear()
+        await pb
+          .collection(USERS_COLLECTION)
+          .authWithOAuth2Code(stored.provider, code, stored.codeVerifier, stored.redirectUrl, {
+            emailVisibility: true,
+          })
         sessionStorage.removeItem(OAUTH_STORAGE_KEY)
-
-        if (!cancelled) {
+        if (stored.session) {
+          await approvePluginSession(stored.session)
           setStatus("done")
-          setMessage(
-            "You're signed in. You can close this tab and return to the Figma plugin.",
-          )
+          setMessage("The Figma plugin is signed in. You can close this tab and go back to Figma.")
+        } else {
+          navigate(stored.returnTo || "/projects", { replace: true })
         }
       } catch (err) {
-        sessionStorage.removeItem(OAUTH_STORAGE_KEY)
-        if (!cancelled) {
-          setStatus("error")
-          setMessage(err instanceof Error ? err.message : String(err))
-        }
+        fail(err instanceof Error ? err.message : String(err))
       }
     }
 
     void finish()
-    return () => {
-      cancelled = true
-    }
-  }, [searchParams])
+  }, [searchParams, navigate])
 
   return (
     <div className="flex min-h-svh items-center justify-center p-4">
       <div className="w-full max-w-sm space-y-3 text-center">
-        {status === "working" && (
-          <Loader2 className="mx-auto size-6 animate-spin text-muted-foreground" />
-        )}
-        {status === "done" && (
-          <CheckCircle2 className="mx-auto size-8 text-green-600" />
-        )}
-        {status === "error" && (
-          <XCircle className="mx-auto size-8 text-destructive" />
-        )}
+        {status === "working" && <Loader2 className="mx-auto size-6 animate-spin text-muted-foreground" />}
+        {status === "done" && <CheckCircle2 className="mx-auto size-8 text-green-600" />}
+        {status === "error" && <XCircle className="mx-auto size-8 text-destructive" />}
         <h1 className="text-xl font-semibold">
-          {status === "working"
-            ? "Signing you in…"
-            : status === "done"
-              ? "Signed in"
-              : "Sign-in failed"}
+          {status === "working" ? "Signing you in…" : status === "done" ? "Signed in" : "Sign-in failed"}
         </h1>
         <p className="text-sm text-muted-foreground">{message}</p>
       </div>

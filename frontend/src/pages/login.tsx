@@ -1,7 +1,8 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { Loader2 } from "lucide-react"
 import { signInWithPassword } from "@/lib/auth"
+import { getMicrosoftProvider, redirectToMicrosoft } from "@/lib/oauth-relay"
 import { toast } from "@/lib/toast"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -21,8 +22,31 @@ export default function LoginPage() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [isLoading, setIsLoading] = useState(false)
+  const [microsoft, setMicrosoft] = useState(false)
 
   const redirectTo = getPostLoginRedirect(searchParams.get("redirect"))
+
+  useEffect(() => {
+    let cancelled = false
+    getMicrosoftProvider()
+      .then((provider) => {
+        if (!cancelled) setMicrosoft(Boolean(provider?.authURL))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function onMicrosoft() {
+    setIsLoading(true)
+    try {
+      await redirectToMicrosoft({ returnTo: redirectTo })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+      setIsLoading(false)
+    }
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -44,10 +68,22 @@ export default function LoginPage() {
         <CardHeader className="text-center">
           <CardTitle className="text-xl">Welcome back</CardTitle>
           <CardDescription>
-            Use your PocketBase Admin credentials, or a developer account
+            Sign in with your Design Handoff account. Admins manage the server at /_/.
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {microsoft && (
+            <>
+              <Button type="button" variant="outline" className="w-full" disabled={isLoading} onClick={() => void onMicrosoft()}>
+                Sign in with Microsoft
+              </Button>
+              <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
+                or
+                <span className="h-px flex-1 bg-border" />
+              </div>
+            </>
+          )}
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
