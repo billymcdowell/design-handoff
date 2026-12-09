@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
-import { Folder, Frame as FrameIcon } from "lucide-react"
+import { Folder, Frame as FrameIcon, Search } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import {
   Command,
   CommandDialog,
@@ -11,6 +12,7 @@ import {
   CommandList,
   CommandShortcut,
 } from "@/components/ui/command"
+import { Kbd } from "@/components/ui/kbd"
 import { pb } from "@/lib/pocketbase"
 import { escapeFilterValue } from "@/lib/pb-filter"
 
@@ -23,6 +25,8 @@ type Result = {
 }
 
 const FRAME_RESULTS = 10
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false)
@@ -90,46 +94,58 @@ export function CommandPalette() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
-      <Command shouldFilter={false}>
-        <CommandInput
-          placeholder="Search projects and frames…"
-          value={query}
-          onValueChange={setQuery}
-        />
-        <CommandList>
-          <CommandEmpty>{query ? "No results." : "Type to search…"}</CommandEmpty>
-          {results.some((r) => r.type === "project") && (
-            <CommandGroup heading="Projects">
-              {results
-                .filter((r) => r.type === "project")
-                .map((r) => (
-                  <CommandItem key={`project-${r.id}`} value={`project-${r.id}`} onSelect={() => go(r)}>
-                    <Folder className="size-4" />
-                    {r.name}
-                  </CommandItem>
-                ))}
-            </CommandGroup>
-          )}
-          {results.some((r) => r.type === "frame") && (
-            <CommandGroup heading="Frames">
-              {results
-                .filter((r) => r.type === "frame")
-                .map((r) => (
-                  <CommandItem key={`frame-${r.id}`} value={`frame-${r.id}`} onSelect={() => go(r)}>
-                    <FrameIcon className="size-4" />
-                    <span className="truncate">{r.name}</span>
-                    {r.projectName && (
-                      <CommandShortcut className="truncate tracking-normal">
-                        {r.projectName}
-                      </CommandShortcut>
-                    )}
-                  </CommandItem>
-                ))}
-            </CommandGroup>
-          )}
-        </CommandList>
-      </Command>
-    </CommandDialog>
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="text-muted-foreground"
+        onClick={() => setOpen(true)}
+      >
+        <Search />
+        <span className="max-sm:sr-only">Search</span>
+        <Kbd className="max-sm:hidden">{IS_MAC ? "⌘K" : "Ctrl K"}</Kbd>
+      </Button>
+      <CommandDialog open={open} onOpenChange={setOpen}>
+        <Command shouldFilter={false}>
+          <CommandInput
+            placeholder="Search projects and frames…"
+            value={query}
+            onValueChange={setQuery}
+          />
+          <CommandList>
+            <CommandEmpty>{query ? "No results." : "Type to search…"}</CommandEmpty>
+            {results.some((r) => r.type === "project") && (
+              <CommandGroup heading="Projects">
+                {results
+                  .filter((r) => r.type === "project")
+                  .map((r) => (
+                    <CommandItem key={`project-${r.id}`} value={`project-${r.id}`} onSelect={() => go(r)}>
+                      <Folder className="size-4" />
+                      {r.name}
+                    </CommandItem>
+                  ))}
+              </CommandGroup>
+            )}
+            {results.some((r) => r.type === "frame") && (
+              <CommandGroup heading="Frames">
+                {results
+                  .filter((r) => r.type === "frame")
+                  .map((r) => (
+                    <CommandItem key={`frame-${r.id}`} value={`frame-${r.id}`} onSelect={() => go(r)}>
+                      <FrameIcon className="size-4" />
+                      <span className="truncate">{r.name}</span>
+                      {r.projectName && (
+                        <CommandShortcut className="truncate tracking-normal">
+                          {r.projectName}
+                        </CommandShortcut>
+                      )}
+                    </CommandItem>
+                  ))}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </>
   )
 }
