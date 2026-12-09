@@ -128,7 +128,7 @@ export async function getFrame(frameId: string): Promise<Frame | null> {
 export async function getProjectFrames(projectId: string): Promise<Frame[]> {
   return pb.collection("frames").getFullList<Frame>({
     filter: projectFilter(projectId),
-    sort: "-updated,-created",
+    sort: "-created",
     expand: frameExpand,
     // The frame viewer loads this alongside getFramesByName; same path would autocancel.
     requestKey: null,
@@ -139,7 +139,7 @@ export async function getProjectFrames(projectId: string): Promise<Frame[]> {
 export async function getFramesByName(projectId: string, name: string): Promise<Frame[]> {
   return pb.collection("frames").getFullList<Frame>({
     filter: framesByNameFilter(projectId, name),
-    sort: "-updated,-created",
+    sort: "-created",
     expand: frameExpand,
     requestKey: null,
   })
@@ -477,8 +477,8 @@ export async function findComponentUsages(componentKey: string): Promise<
       latestByScreen.set(screenKey, frame)
       continue
     }
-    const prevTime = new Date(prev.updated || prev.created || 0).getTime()
-    const nextTime = new Date(frame.updated || frame.created || 0).getTime()
+    const prevTime = new Date(prev.created || 0).getTime()
+    const nextTime = new Date(frame.created || 0).getTime()
     if (nextTime >= prevTime) latestByScreen.set(screenKey, frame)
   }
   const latestFrameIds = new Set([...latestByScreen.values()].map((f) => f.id))

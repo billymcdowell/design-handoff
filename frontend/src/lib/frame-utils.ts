@@ -17,13 +17,12 @@ export function frameUploaderLabel(frame: Frame): string | null {
   return userDisplayName(frame.expand?.project?.expand?.owner)
 }
 
-/** Sort versions newest-first (updated, falling back to created). */
+/** Sort versions newest-first by publish time. `updated` also moves on edits
+ *  such as a section move, so it can't tell which version is latest. */
 export function sortFramesByDateDesc(frames: Frame[]): Frame[] {
-  return [...frames].sort((a, b) => {
-    const dateA = new Date(a.updated || a.created)
-    const dateB = new Date(b.updated || b.created)
-    return dateB.getTime() - dateA.getTime()
-  })
+  return [...frames].sort(
+    (a, b) => new Date(b.created).getTime() - new Date(a.created).getTime()
+  )
 }
 
 /** Group by name, keeping only the latest row per name — used for the switcher. */
@@ -34,8 +33,8 @@ export function dedupeLatestFrames(frames: Frame[]): Frame[] {
     if (!existing) {
       frameMap.set(f.name, f)
     } else {
-      const existingDate = new Date(existing.updated || existing.created)
-      const currentDate = new Date(f.updated || f.created)
+      const existingDate = new Date(existing.created)
+      const currentDate = new Date(f.created)
       if (currentDate > existingDate) frameMap.set(f.name, f)
     }
   }
