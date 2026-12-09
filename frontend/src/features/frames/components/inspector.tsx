@@ -1,34 +1,38 @@
-import { useMemo, useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { Link } from "react-router"
 import { Copy, Check, ExternalLink } from "lucide-react"
 import { catalogKeyFor } from "@/features/components/catalog-key"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useLayerInspector, useLibraryComponent } from "@/hooks/data"
+import { useLayerDetails, useLibraryComponent } from "@/hooks/data"
 import { transformLayerDetail, type TransformedLayerDetail } from "@/lib/transforms"
+import type { Layer } from "@/lib/types"
 import { copyToClipboard } from "@/lib/clipboard"
 import { buildFigmaNodeUrl } from "@/lib/figma-url"
 
 type InspectorTab = "layout" | "style" | "typography" | "code"
 
-export function Inspector({
-  layerId,
+/** Inspector for a layer of a published frame. The layer itself comes from
+ *  the frame's layer list; only its detail row is fetched. Memoized so
+ *  hovering the canvas doesn't re-render it. */
+export const Inspector = memo(function Inspector({
+  layer: source,
   figmaFileUrl,
 }: {
-  layerId: string
+  layer: Layer
   /** Project or frame Figma URL used to build layer deep links. */
   figmaFileUrl?: string
 }) {
-  const { data, isLoading } = useLayerInspector(layerId)
+  const { data: detail, isLoading } = useLayerDetails(source.id)
   // Held here so the chosen tab survives the loading state between layers.
   const [tab, setTab] = useState<InspectorTab>("layout")
   const layer = useMemo(
-    () => (data?.layer ? transformLayerDetail(data.layer, data.detail) : null),
-    [data]
+    () => (isLoading ? null : transformLayerDetail(source, detail ?? null)),
+    [source, detail, isLoading],
   )
 
-  if (isLoading) {
+  if (!layer) {
     return (
       <div className="space-y-4 p-4">
         <Skeleton className="h-8 w-full" />
@@ -37,7 +41,6 @@ export function Inspector({
       </div>
     )
   }
-  if (!layer) return null
 
   return (
     <InspectorPanel
@@ -47,7 +50,7 @@ export function Inspector({
       onTabChange={setTab}
     />
   )
-}
+})
 
 /** Presentational inspector that works with already-transformed layer specs. */
 export function InspectorPanel({

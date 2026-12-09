@@ -39,19 +39,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { catalogKeyFor } from "@/features/components/catalog-key"
+import { FrameImage } from "./frame-image"
 import { Inspector } from "./inspector"
+import { LayerOverlays } from "./layer-overlays"
+import { layerIdFromEvent } from "@/features/frames/layer-hit"
 import { deleteFrame, getLayerDetails, type LayerDetailSummary } from "@/lib/api"
-import { frameImageSrc } from "@/lib/files"
 import { frameUploaderLabel } from "@/lib/frame-utils"
 import { copyToClipboard } from "@/lib/clipboard"
 import { copyShareLink, frameShareUrl } from "@/lib/share"
 import { resolveFrameFigmaUrl } from "@/lib/figma-url"
 import { toast } from "@/lib/toast"
-import { useLibraryComponents } from "@/hooks/data"
+import { useLibraryComponentsByKeys } from "@/hooks/data"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { Frame, Layer } from "@/lib/types"
 import { useAuth } from "@/providers/auth-provider"
-import { cn, isEditableTarget } from "@/lib/utils"
+import { isEditableTarget } from "@/lib/utils"
 
 interface FrameViewerPageProps {
   frame: Frame & { layers: Layer[] }
@@ -229,7 +232,6 @@ export default function FrameViewerPage({
   const [searchParams, setSearchParams] = useSearchParams()
   const isMobile = useIsMobile()
   const { canManage } = useAuth()
-  const { data: libraryComponents } = useLibraryComponents()
 
   const [selectedLayer, setSelectedLayer] = useState<Layer | null>(null)
   const [hoveredLayer, setHoveredLayer] = useState<Layer | null>(null)
@@ -265,6 +267,18 @@ export default function FrameViewerPage({
   const baseHeight = frame.height || 600
 
   const allLayers = useMemo(() => flattenLayers(frame.layers), [frame.layers])
+  const layerById = useMemo(() => new Map(allLayers.map((l) => [l.id, l])), [allLayers])
+
+  // Only the library components this screen uses, not the whole catalog.
+  const usedComponentKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const detail of Object.values(layerDetailsMap)) {
+      const key = catalogKeyFor(detail.component)
+      if (key) keys.add(key)
+    }
+    return [...keys].sort()
+  }, [layerDetailsMap])
+  const { data: libraryComponents } = useLibraryComponentsByKeys(usedComponentKeys)
 
   const componentUsages = useMemo(
     () => deriveFrameComponentUsages(allLayers, layerDetailsMap, libraryComponents),
@@ -503,8 +517,27 @@ export default function FrameViewerPage({
     }
     if (textToCopy?.trim()) {
       const ok = await copyToClipboard(textToCopy.trim())
-      ok ? toast.success("Text copied to clipboard") : toast.error("Failed to copy")
+      if (ok) toast.success("Text copied to clipboard")
+      else toast.error("Failed to copy")
     }
+  }
+
+  // The layer boxes have no handlers of their own; these find the layer an
+  // event hit (see LayerOverlays).
+  const layerFromEvent = (e: React.SyntheticEvent) => {
+    const id = layerIdFromEvent(e)
+    return id ? (layerById.get(id) ?? null) : null
+  }
+  const handleOverlayClick = (e: React.MouseEvent) => {
+    const layer = layerFromEvent(e)
+    if (layer) handleLayerClick(layer, e)
+  }
+  const handleOverlayDoubleClick = (e: React.MouseEvent) => {
+    const layer = layerFromEvent(e)
+    if (layer) void handleLayerDoubleClick(layer, e)
+  }
+  const handleOverlayHover = (e: React.MouseEvent) => {
+    setHoveredLayer(layerFromEvent(e))
   }
 
   const openLayerPickerAt = (clientX: number, clientY: number) => {
@@ -898,14 +931,12 @@ export default function FrameViewerPage({
                     transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
                     transformOrigin: "top left",
                   }}
+                  onClick={handleOverlayClick}
+                  onDoubleClick={handleOverlayDoubleClick}
+                  onMouseOver={handleOverlayHover}
+                  onMouseLeave={() => setHoveredLayer(null)}
                 >
-                  <img
-                    src={frameImageSrc(frame)}
-                    alt={frame.name}
-                    draggable={false}
-                    className="pointer-events-none block max-w-none select-none"
-                    style={{ width: baseWidth, height: baseHeight }}
-                  />
+                  <FrameImage frame={frame} width={baseWidth} height={baseHeight} />
 
                   {highlightedLayerIds && (
                     <svg
@@ -941,39 +972,12 @@ export default function FrameViewerPage({
                   )}
 
                   {/* Layer overlays */}
-                  {visibleLayers.map((layer) => {
-                    const isSelected = selectedLayer?.id === layer.id
-                    const isMenuHovered = menuHoveredLayerId === layer.id
-                    const isComponentMatch = highlightedLayerIds?.has(layer.id) ?? false
-                    return (
-                      <div
-                        key={layer.id}
-                        data-layer-overlay
-                        className={cn(
-                          "absolute transition-colors",
-                          isSelected
-                            ? "z-10 bg-blue-500/10 ring-2 ring-blue-500"
-                            : isMenuHovered
-                              ? "z-10 bg-yellow-400/20 ring-2 ring-yellow-400"
-                              : isComponentMatch
-                                ? "z-10 bg-violet-500/15 ring-2 ring-violet-500"
-                                : "hover:bg-blue-400/5 hover:ring-2 hover:ring-blue-400/50",
-                          layer.type === "TEXT" ? "cursor-text" : "cursor-pointer",
-                        )}
-                        style={{
-                          left: layer.x || 0,
-                          top: layer.y || 0,
-                          width: layer.width || 0,
-                          height: layer.height || 0,
-                        }}
-                        onClick={(e) => handleLayerClick(layer, e)}
-                        onDoubleClick={(e) => handleLayerDoubleClick(layer, e)}
-                        onMouseEnter={() => setHoveredLayer(layer)}
-                        onMouseLeave={() => setHoveredLayer((h) => (h?.id === layer.id ? null : h))}
-                        title={layer.type === "TEXT" ? "Double-click to copy text" : undefined}
-                      />
-                    )
-                  })}
+                  <LayerOverlays
+                    layers={visibleLayers}
+                    selectedId={selectedLayer?.id ?? null}
+                    menuHoveredId={menuHoveredLayerId}
+                    highlightedIds={highlightedLayerIds}
+                  />
 
                   {/* Padding overlays for hovered layer */}
                   {hoveredLayer && hoveredPadding && (
@@ -1055,7 +1059,7 @@ export default function FrameViewerPage({
               >
                 <ScrollArea className="h-full">
                   {selectedLayer ? (
-                    <Inspector layerId={selectedLayer.id} figmaFileUrl={figmaFileUrl} />
+                    <Inspector layer={selectedLayer} figmaFileUrl={figmaFileUrl} />
                   ) : (
                     <p className="text-muted-foreground p-4 text-sm">
                       Select a layer on the canvas to inspect layout, styles, and
@@ -1090,7 +1094,7 @@ export default function FrameViewerPage({
             </DrawerHeader>
             <div className="min-h-0 flex-1 overflow-auto">
               {selectedLayer && (
-                <Inspector layerId={selectedLayer.id} figmaFileUrl={figmaFileUrl} />
+                <Inspector layer={selectedLayer} figmaFileUrl={figmaFileUrl} />
               )}
             </div>
           </DrawerContent>

@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { Link } from "react-router"
 import { Box, ExternalLink } from "lucide-react"
 import type { FrameComponentUsage } from "@/features/frames/frame-component-usage"
@@ -6,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-export function FrameComponentsPanel({
+export const FrameComponentsPanel = memo(function FrameComponentsPanel({
   usages,
   selectedGroupKey,
   onSelect,
@@ -29,7 +30,7 @@ export function FrameComponentsPanel({
       {usages.map((usage) => {
         const selected = selectedGroupKey === usage.groupKey
         const preview = usage.libraryComponent
-          ? libraryComponentPreviewSrc(usage.libraryComponent)
+          ? libraryComponentPreviewSrc(usage.libraryComponent, { preview: true })
           : undefined
 
         return (
@@ -93,4 +94,4 @@ export function FrameComponentsPanel({
       })}
     </ul>
   )
-}
+})

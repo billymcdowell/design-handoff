@@ -225,14 +225,6 @@ export async function getLayersByFrame(frameId: string): Promise<Layer[]> {
   })
 }
 
-export async function getLayer(layerId: string): Promise<Layer | null> {
-  try {
-    return await pb.collection("layers").getOne<Layer>(layerId)
-  } catch {
-    return null
-  }
-}
-
 // ─── Layer Details ──────────────────────────────────────────
 export async function getLayerDetails(layerId: string): Promise<LayerDetail | null> {
   try {
@@ -338,6 +330,29 @@ export async function listLibraryComponents(): Promise<LibraryComponent[]> {
   })
 }
 
+/** Library components per filter, so the filter string stays short. */
+const KEY_FILTER_CHUNK = 50
+
+/** The library components with these keys, with only the fields a frame's
+ *  Components tab shows. */
+export async function listLibraryComponentsByKeys(
+  keys: string[],
+): Promise<LibraryComponent[]> {
+  if (!pb.authStore.isValid || keys.length === 0) return []
+  const components: LibraryComponent[] = []
+  for (let i = 0; i < keys.length; i += KEY_FILTER_CHUNK) {
+    const chunk = keys.slice(i, i + KEY_FILTER_CHUNK)
+    components.push(
+      ...(await pb.collection("library_components").getFullList<LibraryComponent>({
+        filter: chunk.map((key) => `key = "${escapeFilterValue(key)}"`).join(" || "),
+        fields: "id,collectionId,collectionName,key,name,kind,preview",
+        requestKey: null,
+      })),
+    )
+  }
+  return components
+}
+
 export async function getLibraryComponentByKey(
   key: string,
 ): Promise<LibraryComponent | null> {
@@ -399,124 +414,101 @@ export async function removeComponentLibrarySource(
   })
 }
 
+export interface ComponentUsage {
+  layerId: string
+  layerName: string
+  frameId: string
+  frameName: string
+  pageName?: string
+  projectId: string
+  projectName: string
+  variantProperties?: Record<string, string>
+}
+
+type UsageDetail = Pick<LayerDetail, "component"> & {
+  expand?: {
+    layer?: Pick<Layer, "id" | "name"> & {
+      expand?: {
+        frame?: Pick<Frame, "id" | "name" | "page_name" | "project"> & {
+          expand?: { project?: Pick<Project, "id" | "name"> }
+        }
+      }
+    }
+  }
+}
+
+/** Projects per filter, so the filter string stays short. */
+const PROJECT_FILTER_CHUNK = 40
+
+/** Id of the latest version of every screen in these projects. */
+async function latestFrameIds(projectIds: string[]): Promise<Set<string>> {
+  const latest = new Map<string, Pick<Frame, "id" | "created">>()
+  for (let i = 0; i < projectIds.length; i += PROJECT_FILTER_CHUNK) {
+    const chunk = projectIds.slice(i, i + PROJECT_FILTER_CHUNK)
+    const frames = await pb
+      .collection("frames")
+      .getFullList<Pick<Frame, "id" | "project" | "name" | "created">>({
+        filter: chunk.map(projectFilter).join(" || "),
+        fields: "id,project,name,created",
+        requestKey: null,
+      })
+    for (const frame of frames) {
+      const screen = `${frame.project}::${frame.name}`
+      const prev = latest.get(screen)
+      if (!prev || new Date(frame.created).getTime() >= new Date(prev.created).getTime()) {
+        latest.set(screen, frame)
+      }
+    }
+  }
+  return new Set([...latest.values()].map((f) => f.id))
+}
+
 /**
- * Find published layer usages of a catalog component on latest frame versions.
- * Matches mainComponentKey, componentSetKey, or componentKey on layer_details.component.
+ * Find published layer usages of a catalog component on the latest version of
+ * each screen. Matches mainComponentKey, componentSetKey or componentKey on
+ * layer_details.component. Two queries: the matching layers with their frame
+ * and project, then the screens of those projects to tell which is latest.
  */
-export async function findComponentUsages(componentKey: string): Promise<
-  Array<{
-    layerId: string
-    layerName: string
-    frameId: string
-    frameName: string
-    pageName?: string
-    projectId: string
-    projectName: string
-    variantProperties?: Record<string, string>
-  }>
-> {
+export async function findComponentUsages(componentKey: string): Promise<ComponentUsage[]> {
   if (!componentKey) return []
 
   const escaped = escapeFilterValue(componentKey)
-  // PocketBase JSON path filters — try several identity fields.
   const filter = [
     `component.mainComponentKey = "${escaped}"`,
     `component.componentSetKey = "${escaped}"`,
     `component.componentKey = "${escaped}"`,
   ].join(" || ")
 
-  let details: LayerDetail[] = []
-  try {
-    details = await pb.collection("layer_details").getFullList<LayerDetail>({
-      filter,
-      requestKey: null,
-    })
-  } catch {
-    // Fallback: scan a page of recent details if JSON filters unsupported
-    try {
-      const page = await pb.collection("layer_details").getList<LayerDetail>(1, 500, {
-        requestKey: null,
-      })
-      details = page.items.filter((d) => {
-        const c = d.component
-        if (!c) return false
-        return (
-          c.mainComponentKey === componentKey ||
-          c.componentSetKey === componentKey ||
-          c.componentKey === componentKey
-        )
-      })
-    } catch {
-      return []
-    }
-  }
-
+  const details = await pb.collection("layer_details").getFullList<UsageDetail>({
+    filter,
+    expand: "layer.frame.project",
+    fields: [
+      "component",
+      "expand.layer.id",
+      "expand.layer.name",
+      "expand.layer.expand.frame.id",
+      "expand.layer.expand.frame.name",
+      "expand.layer.expand.frame.page_name",
+      "expand.layer.expand.frame.project",
+      "expand.layer.expand.frame.expand.project.id",
+      "expand.layer.expand.frame.expand.project.name",
+    ].join(","),
+    requestKey: null,
+  })
   if (details.length === 0) return []
 
-  const layerIds = [...new Set(details.map((d) => d.layer))]
-  const layers = await Promise.all(
-    layerIds.map(async (id) => {
-      try {
-        return await pb.collection("layers").getOne<Layer>(id)
-      } catch {
-        return null
-      }
-    }),
-  )
-  const layerById = new Map(
-    layers.filter((l): l is Layer => !!l).map((l) => [l.id, l]),
-  )
+  const projectIds = [
+    ...new Set(
+      details.flatMap((d) => d.expand?.layer?.expand?.frame?.project ?? []),
+    ),
+  ]
+  const latest = await latestFrameIds(projectIds)
 
-  const frameIds = [...new Set([...layerById.values()].map((l) => l.frame))]
-  const frames = await Promise.all(
-    frameIds.map(async (id) => {
-      try {
-        return await pb.collection("frames").getOne<Frame>(id, { expand: "project" })
-      } catch {
-        return null
-      }
-    }),
-  )
-  const frameById = new Map(
-    frames.filter((f): f is Frame => !!f).map((f) => [f.id, f]),
-  )
-
-  // Keep usages on latest version only (per project+name).
-  const latestByScreen = new Map<string, Frame>()
-  for (const frame of frameById.values()) {
-    const screenKey = `${frame.project}::${frame.name}`
-    const prev = latestByScreen.get(screenKey)
-    if (!prev) {
-      latestByScreen.set(screenKey, frame)
-      continue
-    }
-    const prevTime = new Date(prev.created || 0).getTime()
-    const nextTime = new Date(frame.created || 0).getTime()
-    if (nextTime >= prevTime) latestByScreen.set(screenKey, frame)
-  }
-  const latestFrameIds = new Set([...latestByScreen.values()].map((f) => f.id))
-
-  const detailByLayer = new Map(details.map((d) => [d.layer, d]))
-  const usages: Array<{
-    layerId: string
-    layerName: string
-    frameId: string
-    frameName: string
-    pageName?: string
-    projectId: string
-    projectName: string
-    variantProperties?: Record<string, string>
-  }> = []
-
-  for (const layer of layerById.values()) {
-    if (!latestFrameIds.has(layer.frame)) continue
-    const frame = frameById.get(layer.frame)
-    if (!frame) continue
-    const detail = detailByLayer.get(layer.id)
-    const expand = frame.expand as { project?: Project } | undefined
-    const projectName =
-      expand?.project?.name ??
-      (typeof frame.project === "string" ? frame.project : "Project")
+  const usages: ComponentUsage[] = []
+  for (const detail of details) {
+    const layer = detail.expand?.layer
+    const frame = layer?.expand?.frame
+    if (!layer || !frame || !latest.has(frame.id)) continue
     usages.push({
       layerId: layer.id,
       layerName: layer.name,
@@ -524,8 +516,8 @@ export async function findComponentUsages(componentKey: string): Promise<
       frameName: frame.name,
       pageName: frame.page_name,
       projectId: frame.project,
-      projectName,
-      variantProperties: detail?.component?.variantProperties,
+      projectName: frame.expand?.project?.name ?? "Project",
+      variantProperties: detail.component?.variantProperties,
     })
   }
 
