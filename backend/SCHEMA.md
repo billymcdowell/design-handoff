@@ -8,10 +8,23 @@ This is the **single shared contract** between the three parts of the app:
 | `backend/` (PocketBase) | **Store** — hosts the collections + files | — (this schema) |
 | `frontend/` (React SPA) | **Reader** — browse, inspect, version history | PocketBase JS SDK (`pb.collection(...)`) |
 
-PocketBase is served **exactly out of the box**. There are no custom endpoints
-(no `/api/frames/bulk`, no `X-API-Key`). Everything goes through the stock
-records API with cookie/token auth. The schema is applied by
-[`pb_migrations/`](pb_migrations/).
+Data goes through PocketBase's stock records API with token auth; there are
+no custom data endpoints (no `/api/frames/bulk`, no `X-API-Key`). The schema
+is applied by [`pb_migrations/`](pb_migrations/), which are the only source
+of truth for it: there is no schema JSON to import.
+
+A few routes in [`pb_hooks/`](pb_hooks/) cover what the records API can't:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/design-handoff/info` | Public server info for the plugin's sign-in screen |
+| `POST /api/design-handoff/mcp-token` | Long-lived read token for the MCP server (web app → **Connect an AI assistant**) |
+| `POST /api/design-handoff/revoke-tokens` | Signs the user out everywhere, MCP tokens included |
+| `GET /api/design-handoff/setup` | Server setup checklist for designers (web app → **Server setup**) |
+| `/api/plugin-auth/sessions…` | One-time Microsoft sign-in relay for the Figma plugin (see `oauth_sessions`) |
+
+Hooks also keep `projects.frame_count` up to date and, with
+`DH_KEEP_VERSIONS`, prune old versions (`frames.pb.js`).
 
 > **Note for the plugin:** earlier plugin drafts referenced custom `*_id` fields
 > and `/bulk` endpoints. Against stock PocketBase, use the **native relation
@@ -35,8 +48,9 @@ Built-in auth collections:
 | Developers | `users` (`role: developer`) | Same — read + copy only; plugin signs in but cannot publish |
 | PocketBase Admin | `_superusers` | Admin UI (`/_/`) only — ops / schema; not required for day-to-day publishing |
 
-**Plugin auth** uses Microsoft OAuth2 via a browser relay (`/oauth/start` →
-Entra ID → `/oauth/callback`) and a short-lived `oauth_sessions` record. New
+**Plugin auth** goes through a browser: the plugin opens `/oauth/start`, the
+person signs in there (Microsoft or an existing web session) and approves
+the plugin's code, and the plugin claims a token (see `oauth_sessions`). New
 Microsoft users are auto-provisioned as `developer` (see `pb_hooks/main.pb.js`);
 an admin must set **role** to `designer` before they can publish. OAuth cannot
 self-escalate role (update rule locks `role` against self-change).
@@ -89,7 +103,7 @@ with the same email for that relation.
 | `height` | number | optional |
 | `thumbnail` | file | optional — thumbs `800x0` |
 | `thumbnail_url` | url | optional |
-| `image` | file | optional — main frame render; thumbs `800x0` (card previews request `?thumb=800x0`) |
+| `image` | file | optional — main frame render (2× export, up to 20 MB); thumbs `800x0` for card previews and `1568x1568f` for the MCP server |
 | `image_url` | url | optional external fallback |
 | `figma_url` | url | optional deep link |
 | `page_name` | text | optional — Figma page the screen was published from |
@@ -102,7 +116,7 @@ with the same email for that relation.
 | `frame` | relation → `frames` | required, cascade delete |
 | `parent` | relation → `layers` | optional self-reference, cascade delete |
 | `name` | text | required |
-| `type` | select | required; Figma node types (`FRAME`, `TEXT`, `RECTANGLE`, …) |
+| `type` | text | required; Figma node type (`FRAME`, `TEXT`, `RECTANGLE`, …). Plain text so new Figma node types don't fail a publish |
 | `x`, `y`, `width`, `height` | number | frame-relative bounds |
 | `clickable` | bool | overlay hit-testing (plugin sets `true`) |
 | `sort_order` | number | z-order within siblings |
@@ -114,15 +128,33 @@ with the same email for that relation.
 | --- | --- | --- |
 | `layer` | relation → `layers` | required, **unique**, cascade delete |
 | `layout` | json | `{ position, dimensions, padding?, margin?, autoLayout?, constraints? }` |
-| `styles` | json | `{ backgroundColor?, borderRadius?, borderWidth?, borderColor?, boxShadow?, opacity?, effects?, backgroundColorToken?, borderColorToken?, effectStyle? }` |
-| `typography` | json | `{ fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color, textAlign, textDecoration?, textTransform?, characters?, textStyle?, colorToken?, … } \| null` |
+| `styles` | json | `{ backgroundColor?, background?, imageFill?, borderRadius?, borderWidth?, borderColor?, borderStyle?, strokeAlign?, boxShadow?, textShadow?, filter?, backdropFilter?, transform?, opacity, effects?, backgroundColorToken?, borderColorToken?, effectStyle? }` — see below |
+| `typography` | json | `{ fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color, textAlign, textDecoration?, textTransform?, characters?, textStyle?, colorToken?, segments? } \| null` |
 | `code` | json | `{ css, tailwind, react }` |
 | `component` | json | optional `{ kind, name, componentKey?, mainComponentKey?, mainComponentId?, mainComponentName?, componentSetKey?, componentSetId?, componentSetName?, variantProperties?, componentProperties? }` |
 
-Token/style refs (optional, resolved at publish time):
+Style values are CSS, as Figma draws the layer:
+
+- `backgroundColor` is set only for a single solid fill; `background` holds
+  gradients or stacked fills; `imageFill` flags an image or video fill. A
+  layer without fills has none of these.
+- `opacity` is the layer's own opacity; fill opacity is part of the colours.
+- `strokeAlign` says where Figma draws the stroke. Generated code uses
+  `outline` for outside and centre strokes, and `border` for inside ones.
+- `transform` is set on rotated layers (`rotate(-15deg)`). The layer row's
+  `x`/`y`/`width`/`height` are then the box around the rotated shape, and
+  the generated code uses the layer's own size.
+- `typography.segments` lists each run of a text layer with mixed styles;
+  the other typography fields then describe the longest run.
+
+Layers published by older plugins have fewer fields; readers treat every
+field as optional.
+
+Token/style refs (optional, resolved at publish time). `cssVar` is the CSS
+variable the foundations export defines; older publishes don't have it:
 
 ```jsonc
-"backgroundColorToken": { "id": "VariableID:…", "name": "primary/burgundy" }
+"backgroundColorToken": { "id": "VariableID:…", "name": "primary/burgundy", "cssVar": "--primary-burgundy" }
 "borderColorToken":     { "id": "VariableID:…", "name": "border/default" }
 "effectStyle":          { "id": "S:…", "name": "Elevation/MD" }
 "textStyle":            { "id": "S:…", "name": "Body/Regular" }
@@ -213,18 +245,20 @@ Any authenticated user can **create** (with `author = @request.auth.id`, or
 Admin via a linked `users` row). List / view / update / delete are Admin-only
 (null rules — review in Admin UI → Collections → `feedback`).
 
-### 11. `oauth_sessions` — one-time Microsoft OAuth relay for the Figma plugin
+### 11. `oauth_sessions` — one-time sign-in relay for the Figma plugin
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `id` | text (15–64) | Client-generated capability token (plugin creates the record) |
-| `token` | text | Optional — PocketBase JWT written by `/oauth/callback` |
-| `created` | autodate | Used by cron TTL (~5 min) |
+| `secret_hash` | text (hidden) | SHA-256 of a secret only the plugin holds; needed to claim the sign-in |
+| `code` | text | Confirmation code shown in both the plugin and the approval page |
+| `user` | relation → `users` | Set when a signed-in user approves the session |
+| `created` | autodate | Sessions expire after a few minutes |
 
-API rules: create/view/delete are public (knowledge of `id` is auth); list is
-Admin-only; update requires an authenticated user (callback after Microsoft
-login). Hooks force empty `token` on create, reject a second update once set,
-and delete rows older than 5 minutes.
+Superuser-only: the plugin and the web app reach it through the
+`/api/plugin-auth/sessions…` routes in `pb_hooks/plugin_auth.pb.js`. The
+plugin creates a session and shows its code, the browser page shows the same
+code and approves it, and the plugin claims a fresh token with its secret.
+No token is stored, and the link alone can't be used to claim one.
 
 ---
 
@@ -384,7 +418,7 @@ All authenticated users can **list/view** every record. Mutations require
 
 ## Applying the schema
 
-**Option A — migrations (local `pb_data` or Docker):**
+With the `pocketbase` binary (`npm run fetch-pocketbase`) or Docker:
 
 ```bash
 # from backend/, with the pocketbase binary present:
@@ -419,13 +453,6 @@ non-v2 `data` blobs (re-sync from Figma afterward).
 `1785666600_enable_batch_api.js` enables `POST /api/batch` (maxRequests 50,
 timeout 30s) so the plugin can chunk layer / layer_detail creates.
 
-**Option B — Admin UI import (fresh PocketBase):**
-
-1. Open Admin → **Settings → Import collections**
-2. Upload [`schema.json`](schema.json) (same contents as `pb_collections_import.json`)
-3. Leave **Delete missing collections** unchecked (keeps the built-in `users` collection and merges fields)
-4. Confirm — this adds `projects` / `sections` / `frames` / `layers` / `layer_details` / `foundations` / `component_libraries` / `library_components` / `library_component_variants` / `feedback` **and** the `users.role` field (`designer` | `developer`)
-
 Then create login users as needed:
 
 - **Designers:** Admin → Collections → `users` → New (role `designer`). They
@@ -436,4 +463,3 @@ No public signup / password-reset flows exist by design.
 
 > If you already have `users` rows from before the rename, migration
 > `1785666700_rename_super_to_designer.js` maps `role=super` → `designer`.
-> After a manual schema import, set **role** on each user if needed.
