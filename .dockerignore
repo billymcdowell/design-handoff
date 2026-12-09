@@ -15,7 +15,7 @@ backend/pocketbase
 # Figma plugin is not part of the self-hosted server image
 plugin
 
-frontend/plan.md
+docs
 frontend/README.md
 *.md
 !backend/SCHEMA.md
