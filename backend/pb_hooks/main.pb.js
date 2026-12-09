@@ -19,7 +19,7 @@ onRecordCreate((e) => {
 
 // oauth_sessions: single-use — reject updates once a token is already set.
 onRecordUpdate((e) => {
-  const previous = e.record.originalCopy()
+  const previous = e.record.original()
   if (previous && previous.getString("token")) {
     throw new BadRequestError("OAuth session already consumed.")
   }
