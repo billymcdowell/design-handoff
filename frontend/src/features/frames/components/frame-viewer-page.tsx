@@ -693,7 +693,12 @@ export default function FrameViewerPage({
           <aside className="bg-background flex w-80 shrink-0 flex-col border-r">
             <div className="flex items-center justify-between border-b px-4 py-3">
               <h2 className="text-sm font-semibold">Version History</h2>
-              <Button variant="ghost" size="icon" onClick={() => setShowVersionTimeline(false)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Close version history"
+                onClick={() => setShowVersionTimeline(false)}
+              >
                 <X className="size-4" />
               </Button>
             </div>
@@ -943,6 +948,7 @@ export default function FrameViewerPage({
                     variant="ghost"
                     size="icon"
                     className="size-8 shrink-0"
+                    aria-label="Clear selection"
                     onClick={() => setSelectedLayer(null)}
                   >
                     <X className="size-4" />
