@@ -156,3 +156,20 @@ describe("tokens", () => {
     assert.equal(fresh.status, 200)
   })
 })
+
+describe("setup", () => {
+  test("designers see the server setup, developers don't", async () => {
+    const designer = await server.createUser("setup-designer@example.com", "designer")
+    const developer = await server.createUser("setup-developer@example.com", "developer")
+    const res = await server.api("/api/design-handoff/setup", { token: designer.token })
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    assert.equal(res.body.password, true)
+    assert.equal(res.body.microsoft, false)
+    assert.equal(res.body.smtp, false)
+    assert.equal(res.body.privateFiles, false)
+    assert.equal(res.body.superusers, 1)
+    assert.equal(typeof res.body.appUrl, "string")
+    assert.equal((await server.api("/api/design-handoff/setup", { token: developer.token })).status, 403)
+    assert.equal((await server.api("/api/design-handoff/setup")).status, 401)
+  })
+})

@@ -11,6 +11,13 @@ function int(name, fallback) {
 }
 
 module.exports = {
+  /** Email domains that may sign up with Microsoft; empty allows any. */
+  allowedEmailDomains() {
+    return String($os.getenv("DH_ALLOWED_EMAIL_DOMAINS") || "")
+      .split(",")
+      .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+      .filter((d) => d)
+  },
   /** Uploaded images need a short-lived file token (signed-in users only). */
   privateFiles() {
     return flag("DH_PRIVATE_FILES")

@@ -91,3 +91,42 @@ routerAdd(
   },
   $apis.requireAuth("users"),
 )
+
+// What a self-hoster still has to set up, for the web app's Server setup
+// page. Booleans and counts only, no secrets; designers only, as they run
+// the workspace.
+routerAdd(
+  "GET",
+  "/api/design-handoff/setup",
+  (e) => {
+    if (e.auth.getString("role") !== "designer") {
+      throw new ForbiddenError("Only designers can see the server setup.")
+    }
+    const config = require(`${__hooks}/lib/config.js`)
+    const settings = $app.settings()
+    const users = $app.findCollectionByNameOrId("users")
+    const providers = users.oauth2.enabled ? users.oauth2.providers.map((p) => p.name) : []
+    let superusers = 0
+    try {
+      superusers = $app.countRecords("_superusers")
+    } catch (_) {
+      /* leave 0 */
+    }
+    return e.json(200, {
+      appUrl: settings.meta.appURL,
+      microsoft: providers.includes("microsoft"),
+      password: users.passwordAuth.enabled,
+      allowedEmailDomains: config.allowedEmailDomains(),
+      smtp: settings.smtp.enabled,
+      backups: settings.backups.cron,
+      s3Backups: settings.backups.s3.enabled,
+      s3Storage: settings.s3.enabled,
+      rateLimits: settings.rateLimits.enabled,
+      trustedProxy: settings.trustedProxy.headers.length > 0,
+      privateFiles: config.privateFiles(),
+      keepVersions: config.keepVersions(),
+      superusers,
+    })
+  },
+  $apis.requireAuth("users"),
+)

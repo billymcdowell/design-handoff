@@ -18,6 +18,7 @@ import {
   listLibraryComponentVariants,
   getLibraryComponentVariantSpecs,
   findComponentUsages,
+  getServerSetup,
 } from "@/lib/api"
 import { sortFramesByDateDesc, dedupeLatestFrames } from "@/lib/frame-utils"
 import type {
@@ -234,6 +235,10 @@ export function useLibraryComponentVariantSpecs(variantId: string | undefined) {
     `library-component-variant-specs:${variantId}`,
     !!variantId,
   )
+}
+
+export function useServerSetup(enabled = true) {
+  return useAsync(() => getServerSetup(), "server-setup", enabled)
 }
 
 export function useComponentUsages(key: string | undefined) {

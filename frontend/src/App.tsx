@@ -16,6 +16,7 @@ const FoundationsPage = lazy(() => import("@/pages/foundations"))
 const ComponentsPage = lazy(() => import("@/pages/components"))
 const ComponentDetailPage = lazy(() => import("@/pages/component-detail"))
 const FrameViewerRoute = lazy(() => import("@/pages/frame-viewer"))
+const SetupPage = lazy(() => import("@/pages/setup"))
 
 export default function App() {
   return (
@@ -42,6 +43,7 @@ export default function App() {
                 />
                 <Route path="/foundations" element={<FoundationsPage />} />
                 <Route path="/components" element={<ComponentsPage />} />
+                <Route path="/setup" element={<SetupPage />} />
                 <Route
                   path="/components/:componentKey"
                   element={<ComponentDetailPage />}

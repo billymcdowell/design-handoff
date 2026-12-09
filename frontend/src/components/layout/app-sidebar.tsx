@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
-import { Component, Folder, Layers, MessageSquarePlus, Palette, Plug, Plus } from "lucide-react"
+import { Component, Folder, Layers, MessageSquarePlus, Palette, Plug, Plus, Server } from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
@@ -108,6 +108,18 @@ export function AppSidebar({ projects }: { projects: Project[] }) {
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          {canManage && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<Link to="/setup" />}
+                isActive={pathname === "/setup"}
+                tooltip="Server setup"
+              >
+                <Server />
+                <span>Server setup</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
             <SidebarMenuButton onClick={() => setMcpOpen(true)} tooltip="Connect an AI assistant">
               <Plug />

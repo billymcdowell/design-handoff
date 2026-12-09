@@ -26,10 +26,7 @@ onRecordCreateRequest((e) => {
 // Existing accounts and accounts an admin creates are not affected.
 onRecordAuthWithOAuth2Request((e) => {
   if (e.isNewRecord) {
-    const allowed = ($os.getenv("DH_ALLOWED_EMAIL_DOMAINS") || "")
-      .split(",")
-      .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
-      .filter((d) => d)
+    const allowed = require(`${__hooks}/lib/config.js`).allowedEmailDomains()
     if (allowed.length > 0) {
       const email = String((e.oAuth2User && e.oAuth2User.email) || e.createData.email || "").toLowerCase()
       const domain = email.slice(email.lastIndexOf("@") + 1)

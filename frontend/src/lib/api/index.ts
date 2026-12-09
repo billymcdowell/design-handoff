@@ -581,6 +581,28 @@ export async function findComponentUsages(componentKey: string): Promise<Compone
   return usages
 }
 
+// ─── Server setup (designers only) ──────────────────────────
+export interface ServerSetup {
+  appUrl: string
+  microsoft: boolean
+  password: boolean
+  allowedEmailDomains: string[]
+  smtp: boolean
+  /** Backup cron expression, or "" when backups aren't scheduled. */
+  backups: string
+  s3Backups: boolean
+  s3Storage: boolean
+  rateLimits: boolean
+  trustedProxy: boolean
+  privateFiles: boolean
+  keepVersions: number
+  superusers: number
+}
+
+export async function getServerSetup(): Promise<ServerSetup> {
+  return pb.send<ServerSetup>("/api/design-handoff/setup", { requestKey: null })
+}
+
 // ─── Feedback (create by any authed user; Admin reads in PocketBase) ─
 export async function createFeedback(data: {
   type: FeedbackType
