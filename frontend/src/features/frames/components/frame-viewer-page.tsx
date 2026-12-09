@@ -341,6 +341,25 @@ export default function FrameViewerPage({
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams])
 
+  // Esc clears the selection and closes the layer picker, as in Figma.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isEditableTarget(e.target)) return
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest('[role="dialog"], [role="alertdialog"]')
+      ) {
+        return
+      }
+      setSelectedLayer(null)
+      setContextMenuOpen(false)
+      setHighlightedGroupKey(null)
+      clearComponentQuery()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [clearComponentQuery])
+
   const handleComponentUsageSelect = useCallback(
     (usage: FrameComponentUsage | null) => {
       setHighlightedGroupKey(usage?.groupKey ?? null)
