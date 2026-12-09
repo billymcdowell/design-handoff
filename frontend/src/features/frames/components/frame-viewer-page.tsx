@@ -65,6 +65,8 @@ type RightRailTab = "inspect" | "components"
 const ZOOM_MIN = 0.05
 const ZOOM_MAX = 5
 const ZOOM_STEP = 0.05
+/** Canvas inset kept around the frame (matches the canvas `p-8`). */
+const CANVAS_PADDING = 64
 
 // ─── Geometry helpers (from spec) ───────────────────────────
 function flattenLayers(layers: Layer[]): Layer[] {
@@ -189,6 +191,10 @@ function calculateDistance(layer1: Layer, layer2: Layer) {
     point1: { x: point1X, y: point1Y },
     point2: { x: point2X, y: point2Y },
   }
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value))
 }
 
 function formatDate(date: Date | string) {
@@ -323,9 +329,8 @@ export default function FrameViewerPage({
     const ro = new ResizeObserver(() => {
       if (fitted || el.clientWidth === 0 || el.clientHeight === 0) return
       fitted = true
-      const pad = 64
-      const availW = Math.max(1, el.clientWidth - pad)
-      const availH = Math.max(1, el.clientHeight - pad)
+      const availW = Math.max(1, el.clientWidth - CANVAS_PADDING)
+      const availH = Math.max(1, el.clientHeight - CANVAS_PADDING)
       const next = Math.min(1, availW / baseWidth, availH / baseHeight)
       setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next * 100) / 100)))
       setPanX(0)
@@ -336,13 +341,36 @@ export default function FrameViewerPage({
     return () => ro.disconnect()
   }, [baseWidth, baseHeight, frameId])
 
-  // Reset pan when zoom returns to 1.
-  useEffect(() => {
-    if (zoom === 1) {
-      setPanX(0)
-      setPanY(0)
+  // How far the frame may pan before an edge leaves the canvas. Panning is
+  // available whenever the zoomed frame overflows, so tall frames can be
+  // explored below 100%.
+  const panLimits = useCallback(() => {
+    const el = canvasRef.current
+    if (!el) return { x: 0, y: 0 }
+    return {
+      x: Math.max(0, (baseWidth * zoom - (el.clientWidth - CANVAS_PADDING)) / 2),
+      y: Math.max(0, (baseHeight * zoom - (el.clientHeight - CANVAS_PADDING)) / 2),
     }
-  }, [zoom])
+  }, [baseWidth, baseHeight, zoom])
+
+  const frameOverflows = useCallback(() => {
+    const limits = panLimits()
+    return limits.x > 0 || limits.y > 0
+  }, [panLimits])
+
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      const limits = panLimits()
+      setPanX((p) => clamp(p + dx, -limits.x, limits.x))
+      setPanY((p) => clamp(p + dy, -limits.y, limits.y))
+    },
+    [panLimits],
+  )
+
+  // Keep the frame in view when zooming out; recenters once it fits again.
+  useEffect(() => {
+    panBy(0, 0)
+  }, [panBy])
 
   const handleZoomIn = () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100))
   const handleZoomOut = () => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100))
@@ -411,7 +439,7 @@ export default function FrameViewerPage({
 
   // Right-button drag to pan (only when zoomed in).
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 2 && zoom > 1) {
+    if (e.button === 2 && frameOverflows()) {
       dragState.current = { active: true, startX: e.clientX, startY: e.clientY, moved: false }
     }
   }
@@ -424,8 +452,7 @@ export default function FrameViewerPage({
     setIsDragging(true)
     dragState.current.startX = e.clientX
     dragState.current.startY = e.clientY
-    setPanX((p) => p + dx)
-    setPanY((p) => p + dy)
+    panBy(dx, dy)
   }
   const endDrag = () => {
     dragState.current.active = false
@@ -436,13 +463,12 @@ export default function FrameViewerPage({
 
   const handleWheel = useCallback(
     (e: WheelEvent) => {
-      if (zoom > 1) {
+      if (frameOverflows()) {
         e.preventDefault()
-        setPanX((p) => p - e.deltaX)
-        setPanY((p) => p - e.deltaY)
+        panBy(-e.deltaX, -e.deltaY)
       }
     },
-    [zoom]
+    [frameOverflows, panBy]
   )
 
   useEffect(() => {
