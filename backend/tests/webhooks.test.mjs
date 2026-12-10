@@ -267,6 +267,23 @@ describe("delivering events", () => {
     )
   })
 
+  test("a new screen updates the project's frame count; a new version doesn't", async () => {
+    const project = await createRecord("projects", { owner: designer.record.id, name: "Counted" })
+    const isProject = (p) => p.data.record.id === project.id
+
+    await createFrame(project, "Welcome")
+    const counted = await waitForEvent("/all", "project.updated", isProject)
+    assert.deepEqual(counted.json.data.changed_fields, ["frame_count"])
+    assert.deepEqual(counted.json.data.previous, { frame_count: 0 })
+    assert.equal(counted.json.data.record.frame_count, 1)
+
+    // A second version of the same screen leaves the count at 1. Its
+    // frame.created event arriving shows the worker has caught up.
+    const v2 = await createFrame(project, "Welcome")
+    await waitForEvent("/all", "frame.created", (p) => p.data.record.id === v2.id)
+    assert.equal(receiver.events("/all", "project.updated").filter((r) => isProject(r.json)).length, 1)
+  })
+
   test("saving a record without changing it sends nothing", async () => {
     const project = await createRecord("projects", { owner: designer.record.id, name: "Same" })
     await waitForEvent("/all", "project.created", (p) => p.data.record.id === project.id)

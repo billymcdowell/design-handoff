@@ -164,13 +164,28 @@ Power Automate can start a flow. Set PocketBase Admin → Settings → **Applica
 URL** so links in the payloads point at your server. Events, payloads and
 signature checks are described in [`docs/webhooks.md`](docs/webhooks.md).
 
-Backend tests for webhooks run against a throwaway PocketBase:
+---
+
+## Tests
+
+The tests are end to end. Each suite starts its own throwaway PocketBase from
+`backend/pb_migrations` and `backend/pb_hooks`, so they never touch your data.
+Download the PocketBase version the Dockerfile pins once:
 
 ```bash
-cd backend
-npm run fetch-pocketbase   # the version the Dockerfile pins
-npm test
+cd backend && npm run fetch-pocketbase
 ```
+
+| Suite | What it covers | Run |
+| --- | --- | --- |
+| `backend/tests` | API rules, hooks, migrations and webhooks | `cd backend && npm test` |
+| `mcp/src/**/*.test.ts` | The MCP server over stdio, as an AI client uses it | `cd mcp && npm test` |
+| `plugin/src/**/*.test.ts` | The plugin's PocketBase client publishing to a real server | `cd plugin && npm test` |
+| `e2e/` | The web app in Chromium, served by PocketBase as in production | `cd e2e && npm install && npm test` |
+
+`e2e` builds the web app into `backend/pb_public` first; set `E2E_SKIP_BUILD=1`
+to reuse the last build. `npx playwright install chromium` downloads the
+browser if you don't have it.
 
 ---
 
