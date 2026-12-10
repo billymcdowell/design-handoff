@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   Box,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   Layers as LayersIcon,
@@ -49,7 +51,7 @@ import { useLibraryComponents } from "@/hooks/data"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { Frame, Layer } from "@/lib/types"
 import { useAuth } from "@/providers/auth-provider"
-import { cn } from "@/lib/utils"
+import { cn, isEditableTarget } from "@/lib/utils"
 
 interface FrameViewerPageProps {
   frame: Frame & { layers: Layer[] }
@@ -57,7 +59,10 @@ interface FrameViewerPageProps {
   projectId: string
   layerDetailsMap: Record<string, LayerDetailSummary>
   frameVersions: Frame[]
-  allFrames: Frame[]
+  /** Reload `frameVersions` after one is deleted. */
+  onVersionsChange: () => void
+  /** Latest frame of every screen, in project page order. */
+  projectScreens: Frame[]
 }
 
 type RightRailTab = "inspect" | "components"
@@ -65,6 +70,11 @@ type RightRailTab = "inspect" | "components"
 const ZOOM_MIN = 0.05
 const ZOOM_MAX = 5
 const ZOOM_STEP = 0.05
+/** Widgets that use ←/→ themselves, so screen navigation leaves them alone. */
+const ARROW_KEY_WIDGETS =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]'
+/** Canvas inset kept around the frame (matches the canvas `p-8`). */
+const CANVAS_PADDING = 64
 
 // ─── Geometry helpers (from spec) ───────────────────────────
 function flattenLayers(layers: Layer[]): Layer[] {
@@ -191,6 +201,10 @@ function calculateDistance(layer1: Layer, layer2: Layer) {
   }
 }
 
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value))
+}
+
 function formatDate(date: Date | string) {
   const d = typeof date === "string" ? new Date(date) : date
   return d.toLocaleDateString("en-US", {
@@ -208,6 +222,8 @@ export default function FrameViewerPage({
   projectId,
   layerDetailsMap,
   frameVersions,
+  onVersionsChange,
+  projectScreens,
 }: FrameViewerPageProps) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -288,12 +304,61 @@ export default function FrameViewerPage({
 
   const isOlderVersion = frameVersions.length > 1 && frameVersions[0]?.id !== frameId
 
+  const screenIndex = projectScreens.findIndex((f) => f.name === frame.name)
+  const prevScreen = screenIndex > 0 ? projectScreens[screenIndex - 1] : null
+  const nextScreen =
+    screenIndex >= 0 && screenIndex < projectScreens.length - 1
+      ? projectScreens[screenIndex + 1]
+      : null
+
+  const goToScreen = useCallback(
+    (screen: Frame | null) => {
+      if (screen) navigate(`/frame/${screen.id}?projectId=${projectId}`)
+    },
+    [navigate, projectId],
+  )
+
+  // ← / → step through the project's screens, unless a field, menu or tab list
+  // is using the arrows.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+      if (isEditableTarget(e.target)) return
+      if (e.target instanceof HTMLElement && e.target.closest(ARROW_KEY_WIDGETS)) {
+        return
+      }
+      goToScreen(e.key === "ArrowLeft" ? prevScreen : nextScreen)
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [goToScreen, prevScreen, nextScreen])
+
   const clearComponentQuery = useCallback(() => {
     if (!searchParams.has("component")) return
     const next = new URLSearchParams(searchParams)
     next.delete("component")
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams])
+
+  // Esc clears the selection and closes the layer picker, as in Figma.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isEditableTarget(e.target)) return
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest('[role="dialog"], [role="alertdialog"]')
+      ) {
+        return
+      }
+      setSelectedLayer(null)
+      setContextMenuOpen(false)
+      setHighlightedGroupKey(null)
+      clearComponentQuery()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [clearComponentQuery])
 
   const handleComponentUsageSelect = useCallback(
     (usage: FrameComponentUsage | null) => {
@@ -315,37 +380,91 @@ export default function FrameViewerPage({
   // Fit frame into the canvas once per frame. The transform node must keep its
   // design-pixel size (never flex-shrink) so layer overlays stay aligned with
   // the screenshot — scale only via the zoom transform.
+  const setZoomCentered = useCallback((next: number) => {
+    setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next * 100) / 100)))
+    setPanX(0)
+    setPanY(0)
+  }, [])
+
+  const zoomToFit = useCallback(() => {
+    const el = canvasRef.current
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return false
+    const availW = Math.max(1, el.clientWidth - CANVAS_PADDING)
+    const availH = Math.max(1, el.clientHeight - CANVAS_PADDING)
+    setZoomCentered(Math.min(1, availW / baseWidth, availH / baseHeight))
+    return true
+  }, [baseWidth, baseHeight, setZoomCentered])
+
   useEffect(() => {
     const el = canvasRef.current
     if (!el) return
 
     let fitted = false
     const ro = new ResizeObserver(() => {
-      if (fitted || el.clientWidth === 0 || el.clientHeight === 0) return
+      if (fitted || !zoomToFit()) return
       fitted = true
-      const pad = 64
-      const availW = Math.max(1, el.clientWidth - pad)
-      const availH = Math.max(1, el.clientHeight - pad)
-      const next = Math.min(1, availW / baseWidth, availH / baseHeight)
-      setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next * 100) / 100)))
-      setPanX(0)
-      setPanY(0)
       ro.disconnect()
     })
     ro.observe(el)
     return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per frame, not when zoomToFit changes
   }, [baseWidth, baseHeight, frameId])
 
-  // Reset pan when zoom returns to 1.
-  useEffect(() => {
-    if (zoom === 1) {
-      setPanX(0)
-      setPanY(0)
+  // How far the frame may pan before an edge leaves the canvas. Panning is
+  // available whenever the zoomed frame overflows, so tall frames can be
+  // explored below 100%.
+  const panLimits = useCallback(() => {
+    const el = canvasRef.current
+    if (!el) return { x: 0, y: 0 }
+    return {
+      x: Math.max(0, (baseWidth * zoom - (el.clientWidth - CANVAS_PADDING)) / 2),
+      y: Math.max(0, (baseHeight * zoom - (el.clientHeight - CANVAS_PADDING)) / 2),
     }
-  }, [zoom])
+  }, [baseWidth, baseHeight, zoom])
 
-  const handleZoomIn = () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100))
-  const handleZoomOut = () => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100))
+  const frameOverflows = useCallback(() => {
+    const limits = panLimits()
+    return limits.x > 0 || limits.y > 0
+  }, [panLimits])
+
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      const limits = panLimits()
+      setPanX((p) => clamp(p + dx, -limits.x, limits.x))
+      setPanY((p) => clamp(p + dy, -limits.y, limits.y))
+    },
+    [panLimits],
+  )
+
+  // Keep the frame in view when zooming out; recenters once it fits again.
+  useEffect(() => {
+    panBy(0, 0)
+  }, [panBy])
+
+  const handleZoomIn = useCallback(
+    () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100)),
+    [],
+  )
+  const handleZoomOut = useCallback(
+    () => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100)),
+    [],
+  )
+
+  // Figma's zoom keys: Shift+1 fits the frame, Shift+0 shows it at 100%, + and - step.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      if (isEditableTarget(e.target)) return
+      if (e.shiftKey && e.code === "Digit1") zoomToFit()
+      else if (e.shiftKey && e.code === "Digit0") setZoomCentered(1)
+      else if (e.key === "=" || e.key === "+") handleZoomIn()
+      else if (e.key === "-" || e.key === "_") handleZoomOut()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [zoomToFit, setZoomCentered, handleZoomIn, handleZoomOut])
 
   const handleLayerClick = (layer: Layer, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -411,7 +530,7 @@ export default function FrameViewerPage({
 
   // Right-button drag to pan (only when zoomed in).
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 2 && zoom > 1) {
+    if (e.button === 2 && frameOverflows()) {
       dragState.current = { active: true, startX: e.clientX, startY: e.clientY, moved: false }
     }
   }
@@ -424,8 +543,7 @@ export default function FrameViewerPage({
     setIsDragging(true)
     dragState.current.startX = e.clientX
     dragState.current.startY = e.clientY
-    setPanX((p) => p + dx)
-    setPanY((p) => p + dy)
+    panBy(dx, dy)
   }
   const endDrag = () => {
     dragState.current.active = false
@@ -436,13 +554,36 @@ export default function FrameViewerPage({
 
   const handleWheel = useCallback(
     (e: WheelEvent) => {
-      if (zoom > 1) {
+      const el = canvasRef.current
+      // Trackpad pinch arrives as ctrl+wheel: zoom the canvas around the
+      // pointer instead of zooming the whole page.
+      if (el && (e.ctrlKey || e.metaKey)) {
         e.preventDefault()
-        setPanX((p) => p - e.deltaX)
-        setPanY((p) => p - e.deltaY)
+        const next = clamp(
+          Math.round(zoom * Math.pow(2, -e.deltaY / 300) * 100) / 100,
+          ZOOM_MIN,
+          ZOOM_MAX,
+        )
+        if (next === zoom) return
+        // Frame origin sits centred in the padded canvas, shifted by the pan.
+        const rect = el.getBoundingClientRect()
+        const pointerX = e.clientX - rect.left
+        const pointerY = e.clientY - rect.top
+        const originX = (w: number) => (el.clientWidth - w) / 2
+        const originY = (h: number) => (el.clientHeight - h) / 2
+        const frameX = (pointerX - originX(baseWidth * zoom) - panX) / zoom
+        const frameY = (pointerY - originY(baseHeight * zoom) - panY) / zoom
+        setZoom(next)
+        setPanX(pointerX - originX(baseWidth * next) - frameX * next)
+        setPanY(pointerY - originY(baseHeight * next) - frameY * next)
+        return
+      }
+      if (frameOverflows()) {
+        e.preventDefault()
+        panBy(-e.deltaX, -e.deltaY)
       }
     },
-    [zoom]
+    [frameOverflows, panBy, zoom, panX, panY, baseWidth, baseHeight]
   )
 
   useEffect(() => {
@@ -466,8 +607,17 @@ export default function FrameViewerPage({
     if (success) {
       const deletedId = deleteVersionId
       setDeleteVersionId(null)
-      if (deletedId === frameId) navigate("/projects")
-      else window.location.reload()
+      onVersionsChange()
+      if (deletedId === frameId) {
+        // Stay on this screen: open the newest remaining version.
+        const remaining = frameVersions.find((v) => v.id !== deletedId)
+        navigate(
+          remaining
+            ? `/frame/${remaining.id}?projectId=${projectId}`
+            : `/projects/${projectId}`,
+          { replace: true },
+        )
+      }
     } else {
       setDeleteError("Failed to delete frame. Please try again.")
     }
@@ -499,7 +649,7 @@ export default function FrameViewerPage({
         >
           <ArrowLeft className="size-4" />
         </Button>
-        <LayersIcon className="text-muted-foreground size-4" />
+        {!isMobile && <LayersIcon className="text-muted-foreground size-4" />}
         <div className="min-w-0">
           <span className="block truncate text-sm font-medium">{frame.name}</span>
           {(frame.page_name || uploaderLabel) && (
@@ -511,35 +661,66 @@ export default function FrameViewerPage({
           )}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        {!isMobile && projectScreens.length > 1 && screenIndex >= 0 && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous screen"
+              title="Previous screen (←)"
+              disabled={!prevScreen}
+              onClick={() => goToScreen(prevScreen)}
+            >
+              <ChevronLeft className="size-4" />
+            </Button>
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {screenIndex + 1} / {projectScreens.length}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next screen"
+              title="Next screen (→)"
+              disabled={!nextScreen}
+              onClick={() => goToScreen(nextScreen)}
+            >
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        )}
+
+        {/* Phones get icon-only actions so the frame name keeps its room. */}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {openInFigmaUrl && (
             <Button
               variant="outline"
-              size="sm"
+              size={isMobile ? "icon-sm" : "sm"}
+              aria-label={isMobile ? "Open in Figma" : undefined}
               render={
                 <a href={openInFigmaUrl} target="_blank" rel="noopener noreferrer" />
               }
             >
               <ExternalLink className="size-4" />
-              Figma
+              {!isMobile && "Figma"}
             </Button>
           )}
           <Button
             variant="outline"
-            size="sm"
+            size={isMobile ? "icon-sm" : "sm"}
+            aria-label={isMobile ? "Feedback" : undefined}
             onClick={() => setFeedbackOpen(true)}
           >
             <MessageSquarePlus className="size-4" />
-            Feedback
+            {!isMobile && "Feedback"}
           </Button>
           {isMobile && (
             <Button
               variant="outline"
               size="sm"
+              aria-label="Components"
               onClick={() => setMobileComponentsOpen(true)}
             >
               <Box className="size-4" />
-              Components
               {componentUsages.length > 0 && (
                 <Badge variant="secondary" className="ml-1 text-[10px]">
                   {componentUsages.length}
@@ -549,25 +730,40 @@ export default function FrameViewerPage({
           )}
           <Button
             variant="outline"
-            size="sm"
+            size={isMobile ? "icon-sm" : "sm"}
+            aria-label={isMobile ? "Share" : undefined}
             onClick={() => void copyShareLink(frameShareUrl(frameId, projectId))}
           >
             <Link2 className="size-4" />
-            Share
+            {!isMobile && "Share"}
           </Button>
           {frameVersions.length > 1 && (
-            <Button variant="outline" size="sm" onClick={() => setShowVersionTimeline((v) => !v)}>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={isMobile ? `Versions (${frameVersions.length})` : undefined}
+              onClick={() => setShowVersionTimeline((v) => !v)}
+            >
               <Clock className="size-4" />
-              Versions ({frameVersions.length})
+              {isMobile ? frameVersions.length : `Versions (${frameVersions.length})`}
             </Button>
           )}
           <div className="flex items-center gap-1">
             <Button variant="outline" size="icon" onClick={handleZoomOut} aria-label="Zoom out">
               <Minus className="size-4" />
             </Button>
-            <span className="w-12 text-center font-mono text-xs tabular-nums">
-              {Math.round(zoom * 100)}%
-            </span>
+            {!isMobile && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-14 px-0 font-mono text-xs tabular-nums"
+                onClick={zoomToFit}
+                aria-label={`Zoom ${Math.round(zoom * 100)}%, zoom to fit`}
+                title="Zoom to fit (Shift+1)"
+              >
+                {Math.round(zoom * 100)}%
+              </Button>
+            )}
             <Button variant="outline" size="icon" onClick={handleZoomIn} aria-label="Zoom in">
               <Plus className="size-4" />
             </Button>
@@ -591,7 +787,12 @@ export default function FrameViewerPage({
           <aside className="bg-background flex w-80 shrink-0 flex-col border-r">
             <div className="flex items-center justify-between border-b px-4 py-3">
               <h2 className="text-sm font-semibold">Version History</h2>
-              <Button variant="ghost" size="icon" onClick={() => setShowVersionTimeline(false)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Close version history"
+                onClick={() => setShowVersionTimeline(false)}
+              >
                 <X className="size-4" />
               </Button>
             </div>
@@ -841,6 +1042,7 @@ export default function FrameViewerPage({
                     variant="ghost"
                     size="icon"
                     className="size-8 shrink-0"
+                    aria-label="Clear selection"
                     onClick={() => setSelectedLayer(null)}
                   >
                     <X className="size-4" />

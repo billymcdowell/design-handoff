@@ -310,7 +310,7 @@ type CSSPropsRecord = {
   gridRow?: string
 }
 
-const AUTO_LAYOUT_TYPES = ["FRAME", "COMPONENT", "INSTANCE"]
+const AUTO_LAYOUT_TYPES = ["FRAME", "COMPONENT", "INSTANCE", "SLOT"]
 
 function isAutoLayoutContainer(node: BaseNode | null | undefined): node is AutoLayoutNode {
   if (!node || !("layoutMode" in node)) return false

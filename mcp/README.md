@@ -66,6 +66,7 @@ Restart Cursor (or reload MCP servers) after saving.
 | `list_projects` | Discover projects without a URL |
 | `list_frames` | List frames in a project (includes `url_path`) |
 | `get_layer_specs` | Specs for one layer (drill-down) |
+| `get_foundations` | Design tokens with their CSS variable and value per mode (filter by `query` or `category`) |
 
 ### Example
 

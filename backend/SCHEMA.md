@@ -69,7 +69,7 @@ with the same email for that relation.
 | `thumbnail` | file | optional, 1 image |
 | `thumbnail_url` | url | optional external fallback |
 | `figma_file_url` | url | optional |
-| `frame_count` | number (int) | denormalized count, default 0 |
+| `frame_count` | number (int) | number of screens (distinct frame names), kept by `pb_hooks` on frame create/delete |
 
 ### 2. `sections` — optional groupings of screens within a project
 
@@ -88,9 +88,9 @@ with the same email for that relation.
 | `name` | text | required — **version-group key** |
 | `width` | number | optional |
 | `height` | number | optional |
-| `thumbnail` | file | optional |
+| `thumbnail` | file | optional — thumbs `800x0` |
 | `thumbnail_url` | url | optional |
-| `image` | file | optional — main frame render |
+| `image` | file | optional — main frame render; thumbs `800x0` (card previews request `?thumb=800x0`) |
 | `image_url` | url | optional external fallback |
 | `figma_url` | url | optional deep link |
 | `page_name` | text | optional — Figma page the screen was published from |

@@ -128,17 +128,33 @@ export async function getFrame(frameId: string): Promise<Frame | null> {
 export async function getProjectFrames(projectId: string): Promise<Frame[]> {
   return pb.collection("frames").getFullList<Frame>({
     filter: projectFilter(projectId),
-    sort: "-updated,-created",
+    sort: "-created",
     expand: frameExpand,
+    // The frame viewer loads this alongside getFramesByName; same path would autocancel.
+    requestKey: null,
   })
+}
+
+/** Newest published frame with an image — used as the project card cover. */
+export async function getProjectCoverFrame(projectId: string): Promise<Frame | null> {
+  const { items } = await pb.collection("frames").getList<Frame>(1, 1, {
+    filter: `${projectFilter(projectId)} && (image != "" || thumbnail != "")`,
+    sort: "-created",
+    fields: "id,collectionId,image,thumbnail",
+    skipTotal: true,
+    // One request per project card, all on the same path.
+    requestKey: null,
+  })
+  return items[0] ?? null
 }
 
 /** All versions of a screen (same project + name). */
 export async function getFramesByName(projectId: string, name: string): Promise<Frame[]> {
   return pb.collection("frames").getFullList<Frame>({
     filter: framesByNameFilter(projectId, name),
-    sort: "-updated,-created",
+    sort: "-created",
     expand: frameExpand,
+    requestKey: null,
   })
 }
 
@@ -233,13 +249,15 @@ export type LayerDetailSummary = {
   component?: LayerDetail["component"]
 }
 
-/** Batch-fetch padding + component specs for many layers in one filtered query (avoids N+1). */
+/** Padding + component specs for every layer of a frame in one query (avoids N+1).
+ *  Filters on the frame, not a list of layer ids, which PocketBase rejects past ~120 layers. */
 export async function getLayerPaddingMap(
-  layerIds: string[]
+  frameId: string
 ): Promise<Record<string, LayerDetailSummary>> {
-  if (layerIds.length === 0) return {}
-  const filter = layerIds.map((id) => `layer = "${escapeFilterValue(id)}"`).join(" || ")
-  const details = await pb.collection("layer_details").getFullList<LayerDetail>({ filter })
+  const details = await pb.collection("layer_details").getFullList<LayerDetail>({
+    filter: `layer.frame = "${escapeFilterValue(frameId)}"`,
+    fields: "layer,layout,component",
+  })
   const map: Record<string, LayerDetailSummary> = {}
   for (const d of details) {
     const padding = d.layout?.padding
@@ -472,8 +490,8 @@ export async function findComponentUsages(componentKey: string): Promise<
       latestByScreen.set(screenKey, frame)
       continue
     }
-    const prevTime = new Date(prev.updated || prev.created || 0).getTime()
-    const nextTime = new Date(frame.updated || frame.created || 0).getTime()
+    const prevTime = new Date(prev.created || 0).getTime()
+    const nextTime = new Date(frame.created || 0).getTime()
     if (nextTime >= prevTime) latestByScreen.set(screenKey, frame)
   }
   const latestFrameIds = new Set([...latestByScreen.values()].map((f) => f.id))

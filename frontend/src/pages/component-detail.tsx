@@ -520,6 +520,7 @@ export default function ComponentDetailPage() {
                 variant="ghost"
                 size="icon"
                 className="size-7"
+                aria-label="Clear selection"
                 onClick={() => setSelectedLayerId(null)}
               >
                 <X className="size-4" />

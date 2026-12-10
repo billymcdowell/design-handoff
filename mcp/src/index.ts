@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import { getDesignSpecs } from "./tools/get-design-specs.js"
+import { getFoundations } from "./tools/get-foundations.js"
 import { getLayerSpecs } from "./tools/get-layer-specs.js"
 import { listFrames } from "./tools/list-frames.js"
 import { listProjects } from "./tools/list-projects.js"
@@ -104,6 +105,28 @@ server.tool(
   async (args) => {
     try {
       return jsonResult(await getLayerSpecs(args))
+    } catch (err) {
+      return errorResult(err)
+    }
+  }
+)
+
+server.tool(
+  "get_foundations",
+  "List the design tokens (Figma variables and styles) synced to design-handoff, with their CSS variable name and value per mode. Layer specs reference tokens by name (e.g. styles.backgroundColorToken.name); use this to turn those names into var(--…) references or concrete values.",
+  {
+    query: z
+      .string()
+      .optional()
+      .describe("Case-insensitive substring of the token name, e.g. \"primary\" or \"space/\""),
+    category: z
+      .enum(["color", "typography", "number", "shadow", "blur", "grid", "other"])
+      .optional()
+      .describe("Only tokens in this category"),
+  },
+  async (args) => {
+    try {
+      return jsonResult(await getFoundations(args))
     } catch (err) {
       return errorResult(err)
     }

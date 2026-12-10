@@ -501,7 +501,7 @@ export async function getLatestFrameByName(
     `project = "${escapeFilterValue(projectId)}" && name = "${escapeFilterValue(name)}"`,
   )
   const res = await fetch(
-    recordsUrl("frames", undefined, `perPage=1&sort=-updated,-created&filter=${filter}`),
+    recordsUrl("frames", undefined, `perPage=1&sort=-created&filter=${filter}`),
     { headers: { ...authHeaders(token), "Content-Type": "application/json" } },
   )
   if (!res.ok) return null

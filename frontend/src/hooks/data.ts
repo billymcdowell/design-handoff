@@ -3,6 +3,7 @@ import {
   getUserProjects,
   getUserProjectById,
   getProjectFrames,
+  getProjectCoverFrame,
   getProjectSections,
   getFrame,
   getLayersByFrame,
@@ -115,6 +116,14 @@ export function useProjectFrames(projectId?: string) {
   return useAsync<Frame[]>(() => getProjectFrames(projectId!), `frames:${projectId}`, !!projectId)
 }
 
+export function useProjectCover(projectId: string, enabled = true) {
+  return useAsync<Frame | null>(
+    () => getProjectCoverFrame(projectId),
+    `project-cover:${projectId}`,
+    enabled
+  )
+}
+
 export function useFrame(frameId?: string) {
   return useAsync<Frame | null>(() => getFrame(frameId!), `frame:${frameId}`, !!frameId)
 }
@@ -147,11 +156,11 @@ export function useProjectSections(projectId?: string) {
   )
 }
 
-export function useLayerPaddingMap(layerIds: string[]) {
+export function useLayerPaddingMap(frameId?: string) {
   return useAsync(
-    () => getLayerPaddingMap(layerIds),
-    `layer-padding:${layerIds.join(",")}`,
-    layerIds.length > 0
+    () => getLayerPaddingMap(frameId!),
+    `layer-padding:${frameId}`,
+    !!frameId
   )
 }
 

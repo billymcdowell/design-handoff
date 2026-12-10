@@ -10,6 +10,23 @@ onRecordCreate((e) => {
   e.next()
 }, "users")
 
+// Self-service sign-up (records API or a first Microsoft login) can't pick a
+// role: anyone could otherwise register as a designer. Only a superuser
+// creating the user may set it.
+onRecordCreateRequest((e) => {
+  if (!e.hasSuperuserAuth()) {
+    e.record.set("role", "developer")
+  }
+  e.next()
+}, "users")
+
+onRecordAuthWithOAuth2Request((e) => {
+  if (e.isNewRecord) {
+    e.createData["role"] = "developer"
+  }
+  e.next()
+}, "users")
+
 // oauth_sessions: never accept a token on create (plugin only opens an empty
 // relay). Prevents planting a forged JWT without completing Microsoft login.
 onRecordCreate((e) => {
@@ -19,7 +36,7 @@ onRecordCreate((e) => {
 
 // oauth_sessions: single-use — reject updates once a token is already set.
 onRecordUpdate((e) => {
-  const previous = e.record.originalCopy()
+  const previous = e.record.original()
   if (previous && previous.getString("token")) {
     throw new BadRequestError("OAuth session already consumed.")
   }
@@ -50,6 +67,18 @@ cronAdd("cleanup_oauth_sessions", "* * * * *", () => {
   }
 })
 
+// projects.frame_count counts screens, not versions, and follows deletes. The
+// plugin still bumps it on publish; these hooks correct it as frames land.
+onRecordAfterCreateSuccess((e) => {
+  require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
+  e.next()
+}, "frames")
+
+onRecordAfterDeleteSuccess((e) => {
+  require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
+  e.next()
+}, "frames")
+
 // Serve the Vite build from pb_public. The second arg enables index.html
 // fallback so React Router client routes (e.g. /projects/:id, /oauth/callback)
 // work on refresh.
@@ -57,4 +86,29 @@ cronAdd("cleanup_oauth_sessions", "* * * * *", () => {
 // Important: a custom catch-all that only calls e.next() for dotted paths
 // intercepts PocketBase's built-in static handler and returns empty 200s
 // (no Content-Type) for JS/CSS — which browsers reject as MIME failures.
-routerAdd("GET", "/{path...}", $apis.static(`${__hooks}/../pb_public`, true))
+//
+// The build is served gzipped. Vite fingerprints /assets/* file names, so those
+// are cached for a year; index.html and client routes always revalidate so a
+// new deploy is picked up. A missing asset falls back to index.html, which
+// must not be cached as immutable, hence the stat.
+routerAdd(
+  "GET",
+  "/{path...}",
+  $apis.static(`${__hooks}/../pb_public`, true),
+  $apis.gzip(),
+  (e) => {
+    const path = e.request.url.path
+    let fingerprinted = false
+    if (path.startsWith("/assets/")) {
+      try {
+        fingerprinted = !$os.stat(`${__hooks}/../pb_public${path}`).isDir()
+      } catch (_) {
+        /* not a built file */
+      }
+    }
+    e.response
+      .header()
+      .set("Cache-Control", fingerprinted ? "public, max-age=31536000, immutable" : "no-cache")
+    return e.next()
+  },
+)

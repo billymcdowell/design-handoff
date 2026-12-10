@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
-import { Folder, Frame as FrameIcon } from "lucide-react"
+import { Folder, Frame as FrameIcon, Search } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import {
   Command,
   CommandDialog,
@@ -9,7 +10,9 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandShortcut,
 } from "@/components/ui/command"
+import { Kbd } from "@/components/ui/kbd"
 import { pb } from "@/lib/pocketbase"
 import { escapeFilterValue } from "@/lib/pb-filter"
 
@@ -18,7 +21,12 @@ type Result = {
   id: string
   name: string
   projectId?: string
+  projectName?: string
 }
+
+const FRAME_RESULTS = 10
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false)
@@ -47,15 +55,29 @@ export function CommandPalette() {
         const q = escapeFilterValue(query)
         const [projects, frames] = await Promise.all([
           pb.collection("projects").getList(1, 5, { filter: `name ~ "${q}"` }),
-          pb.collection("frames").getList(1, 10, { filter: `name ~ "${q}"` }),
+          // Newest first so each screen resolves to its latest version.
+          pb.collection("frames").getList(1, FRAME_RESULTS * 3, {
+            filter: `name ~ "${q}"`,
+            sort: "-created",
+            expand: "project",
+            fields: "id,name,project,expand.project.name",
+          }),
         ])
+        const seen = new Set<string>()
+        const latestFrames = frames.items.filter((f) => {
+          const key = `${f.project}:${f.name}`
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
         setResults([
           ...projects.items.map((p) => ({ type: "project" as const, id: p.id, name: p.name })),
-          ...frames.items.map((f) => ({
+          ...latestFrames.slice(0, FRAME_RESULTS).map((f) => ({
             type: "frame" as const,
             id: f.id,
             name: f.name,
             projectId: f.project,
+            projectName: f.expand?.project?.name,
           })),
         ])
       } catch {
@@ -72,41 +94,58 @@ export function CommandPalette() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
-      <Command shouldFilter={false}>
-        <CommandInput
-          placeholder="Search projects and frames…"
-          value={query}
-          onValueChange={setQuery}
-        />
-        <CommandList>
-          <CommandEmpty>{query ? "No results." : "Type to search…"}</CommandEmpty>
-          {results.some((r) => r.type === "project") && (
-            <CommandGroup heading="Projects">
-              {results
-                .filter((r) => r.type === "project")
-                .map((r) => (
-                  <CommandItem key={`project-${r.id}`} value={`project-${r.id}`} onSelect={() => go(r)}>
-                    <Folder className="size-4" />
-                    {r.name}
-                  </CommandItem>
-                ))}
-            </CommandGroup>
-          )}
-          {results.some((r) => r.type === "frame") && (
-            <CommandGroup heading="Frames">
-              {results
-                .filter((r) => r.type === "frame")
-                .map((r) => (
-                  <CommandItem key={`frame-${r.id}`} value={`frame-${r.id}`} onSelect={() => go(r)}>
-                    <FrameIcon className="size-4" />
-                    {r.name}
-                  </CommandItem>
-                ))}
-            </CommandGroup>
-          )}
-        </CommandList>
-      </Command>
-    </CommandDialog>
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="text-muted-foreground"
+        onClick={() => setOpen(true)}
+      >
+        <Search />
+        <span className="max-sm:sr-only">Search</span>
+        <Kbd className="max-sm:hidden">{IS_MAC ? "⌘K" : "Ctrl K"}</Kbd>
+      </Button>
+      <CommandDialog open={open} onOpenChange={setOpen}>
+        <Command shouldFilter={false}>
+          <CommandInput
+            placeholder="Search projects and frames…"
+            value={query}
+            onValueChange={setQuery}
+          />
+          <CommandList>
+            <CommandEmpty>{query ? "No results." : "Type to search…"}</CommandEmpty>
+            {results.some((r) => r.type === "project") && (
+              <CommandGroup heading="Projects">
+                {results
+                  .filter((r) => r.type === "project")
+                  .map((r) => (
+                    <CommandItem key={`project-${r.id}`} value={`project-${r.id}`} onSelect={() => go(r)}>
+                      <Folder className="size-4" />
+                      {r.name}
+                    </CommandItem>
+                  ))}
+              </CommandGroup>
+            )}
+            {results.some((r) => r.type === "frame") && (
+              <CommandGroup heading="Frames">
+                {results
+                  .filter((r) => r.type === "frame")
+                  .map((r) => (
+                    <CommandItem key={`frame-${r.id}`} value={`frame-${r.id}`} onSelect={() => go(r)}>
+                      <FrameIcon className="size-4" />
+                      <span className="truncate">{r.name}</span>
+                      {r.projectName && (
+                        <CommandShortcut className="truncate tracking-normal">
+                          {r.projectName}
+                        </CommandShortcut>
+                      )}
+                    </CommandItem>
+                  ))}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </>
   )
 }

@@ -6,19 +6,24 @@ import {
   useFrameVersions,
   useLatestFramesByProject,
   useLayerPaddingMap,
+  useProjectSections,
 } from "@/hooks/data"
+import { framesInProjectOrder } from "@/lib/frame-utils"
 
 export default function FrameViewerRoute() {
   const { frameId } = useParams<{ frameId: string }>()
   const [searchParams] = useSearchParams()
-  const projectId = searchParams.get("projectId") ?? ""
-
   const { data: frame, isLoading: frameLoading } = useFrame(frameId)
+  // Links trimmed to /frame/{id} still know their project from the record.
+  const projectId = searchParams.get("projectId") || frame?.project || ""
   const { data: layers = [] } = useLayers(frameId)
-  const { data: frameVersions = [] } = useFrameVersions(projectId, frame?.name)
+  const { data: frameVersions = [], refetch: refetchVersions } = useFrameVersions(
+    projectId,
+    frame?.name
+  )
   const { data: allFrames = [] } = useLatestFramesByProject(projectId)
-  const layerIds = (layers ?? []).map((l) => l.id)
-  const { data: layerDetailsMap = {} } = useLayerPaddingMap(layerIds)
+  const { data: sections = [] } = useProjectSections(projectId)
+  const { data: layerDetailsMap = {} } = useLayerPaddingMap(frameId)
 
   if (frameLoading) return <div className="text-muted-foreground p-8">Loading frame…</div>
   if (!frame) return <div className="text-muted-foreground p-8">Frame not found</div>
@@ -30,7 +35,8 @@ export default function FrameViewerRoute() {
       projectId={projectId}
       layerDetailsMap={layerDetailsMap ?? {}}
       frameVersions={frameVersions ?? []}
-      allFrames={allFrames ?? []}
+      onVersionsChange={refetchVersions}
+      projectScreens={framesInProjectOrder(allFrames ?? [], sections ?? [])}
     />
   )
 }

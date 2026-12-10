@@ -68,6 +68,15 @@ function cssLiteral(value: FoundationSemanticValue | undefined): string | null {
   }
 }
 
+/** The `var(--…)` reference for a token, or null when the CSS export leaves it out. */
+export function cssVarReference(
+  token: FoundationToken,
+  modeId: string | null,
+): string | null {
+  const { leaf } = displayValueForToken(token, modeId)
+  return cssLiteral(leaf) ? `var(${toCssVarName(token)})` : null
+}
+
 function collectModes(tokens: FoundationToken[]): { modeId: string; name: string }[] {
   const map = new Map<string, string>()
   for (const token of tokens) {

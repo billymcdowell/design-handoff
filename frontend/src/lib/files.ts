@@ -6,16 +6,22 @@ import type { Frame, Project } from "./types"
 export function fileUrl(
   record: { id: string; collectionId: string },
   filename: string,
+  thumb?: string,
 ): string {
-  return pb.files.getURL(record, filename)
+  return pb.files.getURL(record, filename, thumb ? { thumb } : undefined)
 }
 
-/** Resolve a frame's display image — external URL first, then PocketBase file. */
-export function frameImageSrc(frame: Frame): string {
+/** Thumb size allowed on `frames.image` / `frames.thumbnail` (see pb_migrations). */
+const FRAME_PREVIEW_THUMB = "800x0"
+
+/** Resolve a frame's display image — external URL first, then PocketBase file.
+ *  `preview` requests the downscaled thumb for cards instead of the full export. */
+export function frameImageSrc(frame: Frame, { preview = false } = {}): string {
+  const thumb = preview ? FRAME_PREVIEW_THUMB : undefined
   if (frame.image_url) return frame.image_url
-  if (frame.image) return fileUrl(frame, frame.image)
+  if (frame.image) return fileUrl(frame, frame.image, thumb)
   if (frame.thumbnail_url) return frame.thumbnail_url
-  if (frame.thumbnail) return fileUrl(frame, frame.thumbnail)
+  if (frame.thumbnail) return fileUrl(frame, frame.thumbnail, thumb)
   return "/placeholder.svg"
 }
 

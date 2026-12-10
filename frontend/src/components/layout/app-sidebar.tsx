@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
-import { Component, Folder, Layers, MessageSquarePlus, Palette, Plus, Webhook } from "lucide-react"
+import { Component, Folder, Layers, MessageSquarePlus, Palette, Plug, Plus, Webhook } from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
@@ -14,6 +14,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
 import { FeedbackDialog } from "@/features/feedback/components/feedback-dialog"
+import { copyMcpConfig } from "@/lib/mcp-config"
 import type { Project } from "@/lib/types"
 import { useAuth } from "@/providers/auth-provider"
 
@@ -117,6 +118,15 @@ export function AppSidebar({ projects }: { projects: Project[] }) {
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              onClick={() => void copyMcpConfig()}
+              tooltip="Copy MCP config"
+            >
+              <Plug />
+              <span>Copy MCP config</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton onClick={() => setFeedbackOpen(true)}>
               <MessageSquarePlus />

@@ -10,6 +10,8 @@ import { transformLayerDetail, type TransformedLayerDetail } from "@/lib/transfo
 import { copyToClipboard } from "@/lib/clipboard"
 import { buildFigmaNodeUrl } from "@/lib/figma-url"
 
+type InspectorTab = "layout" | "style" | "typography" | "code"
+
 export function Inspector({
   layerId,
   figmaFileUrl,
@@ -19,6 +21,8 @@ export function Inspector({
   figmaFileUrl?: string
 }) {
   const { data, isLoading } = useLayerInspector(layerId)
+  // Held here so the chosen tab survives the loading state between layers.
+  const [tab, setTab] = useState<InspectorTab>("layout")
   const layer = useMemo(
     () => (data?.layer ? transformLayerDetail(data.layer, data.detail) : null),
     [data]
@@ -35,18 +39,34 @@ export function Inspector({
   }
   if (!layer) return null
 
-  return <InspectorPanel layer={layer} figmaFileUrl={figmaFileUrl} />
+  return (
+    <InspectorPanel
+      layer={layer}
+      figmaFileUrl={figmaFileUrl}
+      tab={tab}
+      onTabChange={setTab}
+    />
+  )
 }
 
 /** Presentational inspector that works with already-transformed layer specs. */
 export function InspectorPanel({
   layer,
   figmaFileUrl,
+  tab,
+  onTabChange,
 }: {
   layer: TransformedLayerDetail
   figmaFileUrl?: string
+  tab?: InspectorTab
+  onTabChange?: (tab: InspectorTab) => void
 }) {
   const layerFigmaUrl = buildFigmaNodeUrl(figmaFileUrl, layer.figmaNodeId)
+  const [localTab, setLocalTab] = useState<InspectorTab>("layout")
+  const requestedTab = tab ?? localTab
+  // Layers without text fall back to Layout but keep Type for the next text layer.
+  const activeTab =
+    requestedTab === "typography" && !layer.typography ? "layout" : requestedTab
 
   return (
     <div className="w-full min-w-0">
@@ -73,7 +93,11 @@ export function InspectorPanel({
         {layer.component && <ComponentSummary component={layer.component} />}
       </div>
 
-      <Tabs defaultValue="layout" className="w-full min-w-0">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => (onTabChange ?? setLocalTab)(value as InspectorTab)}
+        className="w-full min-w-0"
+      >
         <TabsList className="border-border h-10 w-full justify-start overflow-x-auto rounded-none border-b bg-transparent px-4">
           <TabsTrigger value="layout" className="shrink-0 text-xs">
             Layout

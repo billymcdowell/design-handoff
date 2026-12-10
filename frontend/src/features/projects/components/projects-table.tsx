@@ -31,7 +31,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { createUserProject, updateUserProject, deleteUserProject } from "@/lib/api"
-import { projectThumbnailSrc } from "@/lib/files"
+import { frameImageSrc, projectThumbnailSrc } from "@/lib/files"
+import { useProjectCover } from "@/hooks/data"
+import { cn } from "@/lib/utils"
 import { copyShareLink, projectShareUrl } from "@/lib/share"
 import { toast } from "@/lib/toast"
 import type { Project } from "@/lib/types"
@@ -130,13 +132,21 @@ function ProjectCard({
   onEdit: () => void
   onDelete: () => void
 }) {
-  const thumb = projectThumbnailSrc(project)
+  const ownThumb = projectThumbnailSrc(project)
+  // Projects published from Figma have no thumbnail; show their newest screen.
+  const { data: cover } = useProjectCover(project.id, !ownThumb)
+  const thumb = ownThumb ?? (cover ? frameImageSrc(cover, { preview: true }) : undefined)
   return (
     <Card className="group overflow-hidden pt-0">
       <Link to={`/projects/${project.id}`} className="block">
         <div className="bg-muted flex aspect-video items-center justify-center overflow-hidden">
           {thumb ? (
-            <img src={thumb} alt={project.name} className="h-full w-full object-cover" />
+            <img
+              src={thumb}
+              alt={project.name}
+              loading="lazy"
+              className={cn("h-full w-full object-cover", !ownThumb && "object-top")}
+            />
           ) : (
             <FolderOpen className="text-muted-foreground size-10" />
           )}
@@ -176,7 +186,9 @@ function ProjectCard({
         </div>
       </CardHeader>
       <CardFooter className="text-muted-foreground flex items-center justify-between text-xs">
-        <span>{project.frame_count ?? 0} frames</span>
+        <span>
+          {project.frame_count ?? 0} {project.frame_count === 1 ? "frame" : "frames"}
+        </span>
         <span>{format(new Date(project.created), "MMM d, yyyy")}</span>
       </CardFooter>
     </Card>

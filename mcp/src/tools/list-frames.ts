@@ -6,7 +6,7 @@ export async function listFrames(projectId: string) {
   const pb = getPb()
   const frames = await pb.collection("frames").getFullList<Frame>({
     filter: projectFilter(projectId),
-    sort: "-updated,-created",
+    sort: "-created",
   })
 
   return {
