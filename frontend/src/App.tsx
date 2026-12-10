@@ -12,6 +12,8 @@ import FoundationsPage from "@/pages/foundations"
 import ComponentsPage from "@/pages/components"
 import ComponentDetailPage from "@/pages/component-detail"
 import FrameViewerRoute from "@/pages/frame-viewer"
+import WebhooksPage from "@/pages/webhooks"
+import WebhookDetailPage from "@/pages/webhook-detail"
 
 export default function App() {
   return (
@@ -33,6 +35,8 @@ export default function App() {
               <Route path="/foundations" element={<FoundationsPage />} />
               <Route path="/components" element={<ComponentsPage />} />
               <Route path="/components/:componentKey" element={<ComponentDetailPage />} />
+              <Route path="/webhooks" element={<WebhooksPage />} />
+              <Route path="/webhooks/:webhookId" element={<WebhookDetailPage />} />
               {/* Legacy per-project URL → shared foundations */}
               <Route
                 path="/projects/:projectId/foundations"

@@ -155,6 +155,25 @@ Configure Cursor with `DESIGN_HANDOFF_URL` + `DESIGN_HANDOFF_TOKEN` — see [`mc
 
 ---
 
+## Webhooks
+
+Designers and admins can add webhooks under **Webhooks** in the web app. Each
+one sends a signed JSON `POST` to your URL when something happens, such as a
+frame being published or a project being deleted, so tools like n8n, Zapier or
+Power Automate can start a flow. Set PocketBase Admin → Settings → **Application
+URL** so links in the payloads point at your server. Events, payloads and
+signature checks are described in [`docs/webhooks.md`](docs/webhooks.md).
+
+Backend tests for webhooks run against a throwaway PocketBase:
+
+```bash
+cd backend
+npm run fetch-pocketbase   # the version the Dockerfile pins
+npm test
+```
+
+---
+
 ## License
 
 Add a license before publishing if you want to clarify reuse terms (e.g. MIT).

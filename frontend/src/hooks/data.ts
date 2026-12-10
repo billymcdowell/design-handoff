@@ -41,7 +41,7 @@ export interface AsyncState<T> {
  * Minimal data-fetching hook over the PocketBase SDK (no react-query).
  * Re-runs whenever `key` changes; ignores stale resolutions.
  */
-function useAsync<T>(fn: () => Promise<T>, key: string, enabled = true): AsyncState<T> {
+export function useAsync<T>(fn: () => Promise<T>, key: string, enabled = true): AsyncState<T> {
   const [data, setData] = useState<T | undefined>(undefined)
   const [isLoading, setIsLoading] = useState(enabled)
   const [error, setError] = useState<unknown>(undefined)

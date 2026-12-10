@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
-import { Component, Folder, Layers, MessageSquarePlus, Palette, Plus } from "lucide-react"
+import { Component, Folder, Layers, MessageSquarePlus, Palette, Plus, Webhook } from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
@@ -73,6 +73,17 @@ export function AppSidebar({ projects }: { projects: Project[] }) {
                   <span>Components</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {canManage && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    render={<Link to="/webhooks" />}
+                    isActive={pathname.startsWith("/webhooks")}
+                  >
+                    <Webhook />
+                    <span>Webhooks</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
