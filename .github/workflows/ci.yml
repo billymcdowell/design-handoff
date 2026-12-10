@@ -76,7 +76,8 @@ jobs:
           docker logs dh
           echo "health: $status"
           [ "$status" = healthy ]
-          uid=$(docker top dh -eo uid,comm | awk '$2 == "pocketbase" { print $1 }')
+          # docker top needs a PID column to match processes to the container.
+          uid=$(docker top dh -eo pid,uid,comm | awk '$3 == "pocketbase" { print $2 }')
           echo "pocketbase runs as uid $uid"
           [ "$uid" = 1000 ]
           curl -fsS http://localhost:8090/api/health
