@@ -23,7 +23,7 @@ export function McpDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <McpDialogBody onDone={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
@@ -81,11 +81,13 @@ function McpDialogBody({ onDone }: { onDone: () => void }) {
       </DialogHeader>
 
       {created && (
-        <div className="space-y-2">
+        <div className="min-w-0 space-y-2">
+          {/* Fixed sizing: the token is one long word and would otherwise
+              widen the dialog past the screen. */}
           <Textarea
             readOnly
             aria-label="MCP config"
-            className="h-40 font-mono text-xs"
+            className="field-sizing-fixed h-40 resize-none font-mono text-xs break-all md:text-xs"
             value={created.config}
             onFocus={(e) => e.currentTarget.select()}
           />
