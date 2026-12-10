@@ -3,7 +3,9 @@ import type {
   ComponentVariantLayerDetail,
   Layer,
   LayerDetail,
-  LayerType,
+  LayerStyles,
+  TextSegment,
+  TokenRef,
 } from "./types"
 
 export type TransformedLayerDetail = {
@@ -18,22 +20,7 @@ export type TransformedLayerDetail = {
     autoLayout?: NonNullable<NonNullable<LayerDetail["layout"]>["autoLayout"]>
     constraints?: NonNullable<NonNullable<LayerDetail["layout"]>["constraints"]>
   }
-  styles: {
-    backgroundColor?: string
-    borderRadius?: string
-    borderWidth?: string
-    borderColor?: string
-    boxShadow?: string
-    opacity?: number
-    effects?: Array<{
-      type: string
-      name: string
-      properties: Array<{ label: string; value: string }>
-    }>
-    backgroundColorToken?: { id: string; name: string }
-    borderColorToken?: { id: string; name: string }
-    effectStyle?: { id: string; name: string }
-  }
+  styles: LayerStyles
   typography?: {
     fontFamily: string
     fontSize: string
@@ -45,8 +32,9 @@ export type TransformedLayerDetail = {
     textDecoration?: string
     textTransform?: string
     characters?: string
-    textStyle?: { id: string; name: string }
-    colorToken?: { id: string; name: string }
+    textStyle?: TokenRef
+    colorToken?: TokenRef
+    segments?: TextSegment[]
   }
   code: { css: string; tailwind: string; react: string }
   component?: NonNullable<LayerDetail["component"]>
@@ -89,18 +77,7 @@ export function transformLayerDetail(
       autoLayout: layoutData.autoLayout,
       constraints: layoutData.constraints,
     },
-    styles: {
-      backgroundColor: stylesData.backgroundColor,
-      borderRadius: stylesData.borderRadius,
-      borderWidth: stylesData.borderWidth,
-      borderColor: stylesData.borderColor,
-      boxShadow: stylesData.boxShadow,
-      opacity: stylesData.opacity,
-      effects: stylesData.effects,
-      backgroundColorToken: stylesData.backgroundColorToken,
-      borderColorToken: stylesData.borderColorToken,
-      effectStyle: stylesData.effectStyle,
-    },
+    styles: stylesData,
     typography: typographyData?.fontFamily
       ? {
           fontFamily: typographyData.fontFamily || "",
@@ -119,6 +96,7 @@ export function transformLayerDetail(
             typographyData.value,
           textStyle: typographyData.textStyle,
           colorToken: typographyData.colorToken,
+          segments: typographyData.segments,
         }
       : undefined,
     code: {
@@ -143,7 +121,7 @@ export function transformVariantLayerInspect(
     updated: "",
     frame: "",
     name: layer.name,
-    type: layer.type as LayerType,
+    type: layer.type,
     x: layer.x,
     y: layer.y,
     width: layer.width,

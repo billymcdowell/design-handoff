@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link } from "react-router"
 import { format } from "date-fns"
 import { MoreVertical, FolderOpen } from "lucide-react"
@@ -207,16 +207,19 @@ export function ProjectFormDialog({
   onSaved: () => void
 }) {
   const isEdit = !!project
-  const [name, setName] = useState("")
-  const [figmaUrl, setFigmaUrl] = useState("")
+  const [name, setName] = useState(project?.name ?? "")
+  const [figmaUrl, setFigmaUrl] = useState(project?.figma_file_url ?? "")
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
+  // Reset the fields each time the dialog opens.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
     if (open) {
       setName(project?.name ?? "")
       setFigmaUrl(project?.figma_file_url ?? "")
     }
-  }, [open, project])
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()

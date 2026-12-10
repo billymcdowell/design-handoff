@@ -1,9 +1,9 @@
 import { pb } from "../pocketbase"
-import { isPocketBaseSuperuser } from "../auth"
+import { currentUserId } from "../auth"
 import type { Webhook, WebhookCatalog, WebhookDelivery } from "../types"
 
-// Webhooks are scoped by their API rules: designers see their own, and
-// PocketBase Admins see all of them.
+// Webhooks are scoped by their API rules: designers see their own. Admin
+// webhooks (no owner) are managed in PocketBase Admin, not in the web app.
 
 export async function getWebhookCatalog(): Promise<WebhookCatalog> {
   return pb.send<WebhookCatalog>("/api/webhooks/catalog", { method: "GET" })
@@ -28,10 +28,7 @@ export interface WebhookInput {
 }
 
 export async function createWebhook(input: WebhookInput): Promise<Webhook> {
-  const record = pb.authStore.record
-  // Admin webhooks have no owner and receive every event.
-  const owner = isPocketBaseSuperuser(record) ? "" : record?.id
-  return pb.collection("webhooks").create<Webhook>({ ...input, owner })
+  return pb.collection("webhooks").create<Webhook>({ ...input, owner: currentUserId() })
 }
 
 export async function updateWebhook(

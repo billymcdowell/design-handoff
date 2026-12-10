@@ -39,19 +39,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { catalogKeyFor } from "@/features/components/catalog-key"
+import { FrameImage } from "./frame-image"
 import { Inspector } from "./inspector"
+import { LayerOverlays } from "./layer-overlays"
+import { layerIdFromEvent } from "@/features/frames/layer-hit"
 import { deleteFrame, getLayerDetails, type LayerDetailSummary } from "@/lib/api"
-import { frameImageSrc } from "@/lib/files"
 import { frameUploaderLabel } from "@/lib/frame-utils"
 import { copyToClipboard } from "@/lib/clipboard"
 import { copyShareLink, frameShareUrl } from "@/lib/share"
 import { resolveFrameFigmaUrl } from "@/lib/figma-url"
 import { toast } from "@/lib/toast"
-import { useLibraryComponents } from "@/hooks/data"
+import { useLibraryComponentsByKeys } from "@/hooks/data"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { Frame, Layer } from "@/lib/types"
 import { useAuth } from "@/providers/auth-provider"
-import { cn, isEditableTarget } from "@/lib/utils"
+import { isEditableTarget } from "@/lib/utils"
 
 interface FrameViewerPageProps {
   frame: Frame & { layers: Layer[] }
@@ -229,7 +232,6 @@ export default function FrameViewerPage({
   const [searchParams, setSearchParams] = useSearchParams()
   const isMobile = useIsMobile()
   const { canManage } = useAuth()
-  const { data: libraryComponents } = useLibraryComponents()
 
   const [selectedLayer, setSelectedLayer] = useState<Layer | null>(null)
   const [hoveredLayer, setHoveredLayer] = useState<Layer | null>(null)
@@ -252,7 +254,6 @@ export default function FrameViewerPage({
   const [mobileComponentsOpen, setMobileComponentsOpen] = useState(false)
 
   const canvasRef = useRef<HTMLDivElement>(null)
-  const appliedComponentQuery = useRef<string | null>(null)
   const highlightMaskId = `component-hl-${frameId}`
   const dragState = useRef<{ active: boolean; startX: number; startY: number; moved: boolean }>({
     active: false,
@@ -265,34 +266,44 @@ export default function FrameViewerPage({
   const baseHeight = frame.height || 600
 
   const allLayers = useMemo(() => flattenLayers(frame.layers), [frame.layers])
+  const layerById = useMemo(() => new Map(allLayers.map((l) => [l.id, l])), [allLayers])
+
+  // Only the library components this screen uses, not the whole catalog.
+  const usedComponentKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const detail of Object.values(layerDetailsMap)) {
+      const key = catalogKeyFor(detail.component)
+      if (key) keys.add(key)
+    }
+    return [...keys].sort()
+  }, [layerDetailsMap])
+  const { data: libraryComponents } = useLibraryComponentsByKeys(usedComponentKeys)
 
   const componentUsages = useMemo(
     () => deriveFrameComponentUsages(allLayers, layerDetailsMap, libraryComponents),
     [allLayers, layerDetailsMap, libraryComponents],
   )
 
+  // Deep link: ?component=KEY opens the Components tab once per key and
+  // highlights the component when the screen's usages have loaded.
+  const componentQuery = searchParams.get("component")
+  const [appliedComponentQuery, setAppliedComponentQuery] = useState<string | null>(null)
+  if (componentQuery && componentQuery !== appliedComponentQuery) {
+    setAppliedComponentQuery(componentQuery)
+    setRightRailTab("components")
+    if (isMobile) setMobileComponentsOpen(true)
+  }
+  const queryGroupKey = componentQuery
+    ? (componentUsages.find((u) => u.catalogKey === componentQuery || u.groupKey === componentQuery)
+        ?.groupKey ?? null)
+    : null
+  const activeGroupKey = highlightedGroupKey ?? queryGroupKey
+
   const highlightedLayerIds = useMemo(() => {
-    if (!highlightedGroupKey) return null
-    const usage = componentUsages.find((u) => u.groupKey === highlightedGroupKey)
+    if (!activeGroupKey) return null
+    const usage = componentUsages.find((u) => u.groupKey === activeGroupKey)
     return usage ? new Set(usage.layerIds) : null
-  }, [highlightedGroupKey, componentUsages])
-
-  // Deep link: ?component=KEY → Components tab + highlight (highlight waits for usages)
-  useEffect(() => {
-    const key = searchParams.get("component")
-    if (!key) return
-
-    if (appliedComponentQuery.current !== key) {
-      appliedComponentQuery.current = key
-      setRightRailTab("components")
-      if (isMobile) setMobileComponentsOpen(true)
-    }
-
-    const match =
-      componentUsages.find((u) => u.catalogKey === key || u.groupKey === key) ??
-      null
-    if (match) setHighlightedGroupKey(match.groupKey)
-  }, [searchParams, componentUsages, isMobile])
+  }, [activeGroupKey, componentUsages])
 
   const visibleLayers = useMemo(() => {
     if (!layerSearch.trim()) return allLayers
@@ -371,7 +382,7 @@ export default function FrameViewerPage({
         const next = new URLSearchParams(searchParams)
         next.set("component", usage.catalogKey)
         setSearchParams(next, { replace: true })
-        appliedComponentQuery.current = usage.catalogKey
+        setAppliedComponentQuery(usage.catalogKey)
       }
     },
     [clearComponentQuery, searchParams, setSearchParams],
@@ -410,36 +421,34 @@ export default function FrameViewerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per frame, not when zoomToFit changes
   }, [baseWidth, baseHeight, frameId])
 
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() =>
+      setCanvasSize({ width: el.clientWidth, height: el.clientHeight }),
+    )
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   // How far the frame may pan before an edge leaves the canvas. Panning is
   // available whenever the zoomed frame overflows, so tall frames can be
-  // explored below 100%.
-  const panLimits = useCallback(() => {
-    const el = canvasRef.current
-    if (!el) return { x: 0, y: 0 }
-    return {
-      x: Math.max(0, (baseWidth * zoom - (el.clientWidth - CANVAS_PADDING)) / 2),
-      y: Math.max(0, (baseHeight * zoom - (el.clientHeight - CANVAS_PADDING)) / 2),
-    }
-  }, [baseWidth, baseHeight, zoom])
-
-  const frameOverflows = useCallback(() => {
-    const limits = panLimits()
-    return limits.x > 0 || limits.y > 0
-  }, [panLimits])
+  // explored below 100%. The pan is clamped as it's drawn, which keeps the
+  // frame in view after zooming out or resizing, and recentres it once it fits.
+  const panLimitX = Math.max(0, (baseWidth * zoom - (canvasSize.width - CANVAS_PADDING)) / 2)
+  const panLimitY = Math.max(0, (baseHeight * zoom - (canvasSize.height - CANVAS_PADDING)) / 2)
+  const viewPanX = clamp(panX, -panLimitX, panLimitX)
+  const viewPanY = clamp(panY, -panLimitY, panLimitY)
+  const frameOverflows = panLimitX > 0 || panLimitY > 0
 
   const panBy = useCallback(
     (dx: number, dy: number) => {
-      const limits = panLimits()
-      setPanX((p) => clamp(p + dx, -limits.x, limits.x))
-      setPanY((p) => clamp(p + dy, -limits.y, limits.y))
+      setPanX((p) => clamp(clamp(p, -panLimitX, panLimitX) + dx, -panLimitX, panLimitX))
+      setPanY((p) => clamp(clamp(p, -panLimitY, panLimitY) + dy, -panLimitY, panLimitY))
     },
-    [panLimits],
+    [panLimitX, panLimitY],
   )
-
-  // Keep the frame in view when zooming out; recenters once it fits again.
-  useEffect(() => {
-    panBy(0, 0)
-  }, [panBy])
 
   const handleZoomIn = useCallback(
     () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100)),
@@ -503,8 +512,27 @@ export default function FrameViewerPage({
     }
     if (textToCopy?.trim()) {
       const ok = await copyToClipboard(textToCopy.trim())
-      ok ? toast.success("Text copied to clipboard") : toast.error("Failed to copy")
+      if (ok) toast.success("Text copied to clipboard")
+      else toast.error("Failed to copy")
     }
+  }
+
+  // The layer boxes have no handlers of their own; these find the layer an
+  // event hit (see LayerOverlays).
+  const layerFromEvent = (e: React.SyntheticEvent) => {
+    const id = layerIdFromEvent(e)
+    return id ? (layerById.get(id) ?? null) : null
+  }
+  const handleOverlayClick = (e: React.MouseEvent) => {
+    const layer = layerFromEvent(e)
+    if (layer) handleLayerClick(layer, e)
+  }
+  const handleOverlayDoubleClick = (e: React.MouseEvent) => {
+    const layer = layerFromEvent(e)
+    if (layer) void handleLayerDoubleClick(layer, e)
+  }
+  const handleOverlayHover = (e: React.MouseEvent) => {
+    setHoveredLayer(layerFromEvent(e))
   }
 
   const openLayerPickerAt = (clientX: number, clientY: number) => {
@@ -530,7 +558,7 @@ export default function FrameViewerPage({
 
   // Right-button drag to pan (only when zoomed in).
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 2 && frameOverflows()) {
+    if (e.button === 2 && frameOverflows) {
       dragState.current = { active: true, startX: e.clientX, startY: e.clientY, moved: false }
     }
   }
@@ -571,19 +599,19 @@ export default function FrameViewerPage({
         const pointerY = e.clientY - rect.top
         const originX = (w: number) => (el.clientWidth - w) / 2
         const originY = (h: number) => (el.clientHeight - h) / 2
-        const frameX = (pointerX - originX(baseWidth * zoom) - panX) / zoom
-        const frameY = (pointerY - originY(baseHeight * zoom) - panY) / zoom
+        const frameX = (pointerX - originX(baseWidth * zoom) - viewPanX) / zoom
+        const frameY = (pointerY - originY(baseHeight * zoom) - viewPanY) / zoom
         setZoom(next)
         setPanX(pointerX - originX(baseWidth * next) - frameX * next)
         setPanY(pointerY - originY(baseHeight * next) - frameY * next)
         return
       }
-      if (frameOverflows()) {
+      if (frameOverflows) {
         e.preventDefault()
         panBy(-e.deltaX, -e.deltaY)
       }
     },
-    [frameOverflows, panBy, zoom, panX, panY, baseWidth, baseHeight]
+    [frameOverflows, panBy, zoom, viewPanX, viewPanY, baseWidth, baseHeight]
   )
 
   useEffect(() => {
@@ -895,17 +923,15 @@ export default function FrameViewerPage({
                   style={{
                     width: baseWidth,
                     height: baseHeight,
-                    transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
+                    transform: `translate(${viewPanX}px, ${viewPanY}px) scale(${zoom})`,
                     transformOrigin: "top left",
                   }}
+                  onClick={handleOverlayClick}
+                  onDoubleClick={handleOverlayDoubleClick}
+                  onMouseOver={handleOverlayHover}
+                  onMouseLeave={() => setHoveredLayer(null)}
                 >
-                  <img
-                    src={frameImageSrc(frame)}
-                    alt={frame.name}
-                    draggable={false}
-                    className="pointer-events-none block max-w-none select-none"
-                    style={{ width: baseWidth, height: baseHeight }}
-                  />
+                  <FrameImage frame={frame} width={baseWidth} height={baseHeight} />
 
                   {highlightedLayerIds && (
                     <svg
@@ -941,39 +967,12 @@ export default function FrameViewerPage({
                   )}
 
                   {/* Layer overlays */}
-                  {visibleLayers.map((layer) => {
-                    const isSelected = selectedLayer?.id === layer.id
-                    const isMenuHovered = menuHoveredLayerId === layer.id
-                    const isComponentMatch = highlightedLayerIds?.has(layer.id) ?? false
-                    return (
-                      <div
-                        key={layer.id}
-                        data-layer-overlay
-                        className={cn(
-                          "absolute transition-colors",
-                          isSelected
-                            ? "z-10 bg-blue-500/10 ring-2 ring-blue-500"
-                            : isMenuHovered
-                              ? "z-10 bg-yellow-400/20 ring-2 ring-yellow-400"
-                              : isComponentMatch
-                                ? "z-10 bg-violet-500/15 ring-2 ring-violet-500"
-                                : "hover:bg-blue-400/5 hover:ring-2 hover:ring-blue-400/50",
-                          layer.type === "TEXT" ? "cursor-text" : "cursor-pointer",
-                        )}
-                        style={{
-                          left: layer.x || 0,
-                          top: layer.y || 0,
-                          width: layer.width || 0,
-                          height: layer.height || 0,
-                        }}
-                        onClick={(e) => handleLayerClick(layer, e)}
-                        onDoubleClick={(e) => handleLayerDoubleClick(layer, e)}
-                        onMouseEnter={() => setHoveredLayer(layer)}
-                        onMouseLeave={() => setHoveredLayer((h) => (h?.id === layer.id ? null : h))}
-                        title={layer.type === "TEXT" ? "Double-click to copy text" : undefined}
-                      />
-                    )
-                  })}
+                  <LayerOverlays
+                    layers={visibleLayers}
+                    selectedId={selectedLayer?.id ?? null}
+                    menuHoveredId={menuHoveredLayerId}
+                    highlightedIds={highlightedLayerIds}
+                  />
 
                   {/* Padding overlays for hovered layer */}
                   {hoveredLayer && hoveredPadding && (
@@ -1055,7 +1054,7 @@ export default function FrameViewerPage({
               >
                 <ScrollArea className="h-full">
                   {selectedLayer ? (
-                    <Inspector layerId={selectedLayer.id} figmaFileUrl={figmaFileUrl} />
+                    <Inspector layer={selectedLayer} figmaFileUrl={figmaFileUrl} />
                   ) : (
                     <p className="text-muted-foreground p-4 text-sm">
                       Select a layer on the canvas to inspect layout, styles, and
@@ -1071,7 +1070,7 @@ export default function FrameViewerPage({
                 <ScrollArea className="h-full">
                   <FrameComponentsPanel
                     usages={componentUsages}
-                    selectedGroupKey={highlightedGroupKey}
+                    selectedGroupKey={activeGroupKey}
                     onSelect={handleComponentUsageSelect}
                   />
                 </ScrollArea>
@@ -1090,7 +1089,7 @@ export default function FrameViewerPage({
             </DrawerHeader>
             <div className="min-h-0 flex-1 overflow-auto">
               {selectedLayer && (
-                <Inspector layerId={selectedLayer.id} figmaFileUrl={figmaFileUrl} />
+                <Inspector layer={selectedLayer} figmaFileUrl={figmaFileUrl} />
               )}
             </div>
           </DrawerContent>
@@ -1107,7 +1106,7 @@ export default function FrameViewerPage({
             <div className="min-h-0 flex-1 overflow-auto">
               <FrameComponentsPanel
                 usages={componentUsages}
-                selectedGroupKey={highlightedGroupKey}
+                selectedGroupKey={activeGroupKey}
                 onSelect={handleComponentUsageSelect}
               />
             </div>

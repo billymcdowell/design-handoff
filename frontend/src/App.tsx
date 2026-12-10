@@ -16,6 +16,7 @@ const FoundationsPage = lazy(() => import("@/pages/foundations"))
 const ComponentsPage = lazy(() => import("@/pages/components"))
 const ComponentDetailPage = lazy(() => import("@/pages/component-detail"))
 const FrameViewerRoute = lazy(() => import("@/pages/frame-viewer"))
+const SetupPage = lazy(() => import("@/pages/setup"))
 const WebhooksPage = lazy(() => import("@/pages/webhooks"))
 const WebhookDetailPage = lazy(() => import("@/pages/webhook-detail"))
 
@@ -44,6 +45,7 @@ export default function App() {
                 />
                 <Route path="/foundations" element={<FoundationsPage />} />
                 <Route path="/components" element={<ComponentsPage />} />
+                <Route path="/setup" element={<SetupPage />} />
                 <Route
                   path="/components/:componentKey"
                   element={<ComponentDetailPage />}

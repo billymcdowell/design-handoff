@@ -138,7 +138,7 @@ test.describe("frame viewer", () => {
     await page.goto(viewerUrl(frame, project))
     await fittedZoom(page)
 
-    const overlays = page.locator("[data-layer-overlay]")
+    const overlays = page.locator("[data-layer-id]")
     await expect(overlays).toHaveCount(2)
     await overlays.nth(0).click()
     await expect(page.getByText("Avatar", { exact: true })).toBeVisible()
@@ -224,7 +224,7 @@ test.describe("frame viewer", () => {
     expect(statuses.every((s) => s === 200)).toBe(true)
 
     // Hovering a layer shows its padding.
-    await page.locator("[data-layer-overlay]").nth(10).hover()
+    await page.locator("[data-layer-id]").nth(10).hover()
     await expect(page.locator("[data-frame-transform] > div.pointer-events-none > div")).toHaveCount(4)
   })
 

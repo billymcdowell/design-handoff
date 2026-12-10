@@ -6,7 +6,6 @@
 // Unchanged frames (matching content_hash) are skipped so republishing does
 // not create a duplicate version.
 
-import { APP_ORIGIN } from "../constants"
 import type { BackendPayload, Layer, UploadedFrameLink } from "../types"
 import { runWithConcurrency } from "./concurrency"
 import { computeFrameContentHash } from "./frameContentHash"
@@ -23,7 +22,7 @@ import {
   projectExists,
   updateProjectRecord,
 } from "./pbClient"
-import { resolveProjectForPublish } from "./planLimits"
+import { appOrigin } from "./server"
 
 type ProgressFn = (current: number, total: number, currentItemName: string) => void
 
@@ -38,7 +37,7 @@ export interface UploadResult {
 }
 
 function frameShareUrl(frameId: string, projectId: string): string {
-  return `${APP_ORIGIN}/frame/${frameId}?projectId=${projectId}`
+  return `${appOrigin()}/frame/${frameId}?projectId=${projectId}`
 }
 
 function batchHttpCalls(recordCount: number): number {
@@ -81,14 +80,9 @@ function collectLayerIds(layers: Layer[]): string[] {
 // ── Main sequence (13.1) ─────────────────────────────────────────────────────
 export async function uploadData(
   payload: BackendPayload,
-  msgToken: string,
+  token: string,
   onProgress?: ProgressFn,
 ): Promise<UploadResult> {
-  const token =
-    msgToken || (await figma.clientStorage.getAsync("speclyToken"))
-  if (!token) {
-    return { success: false, error: "Not authenticated" }
-  }
 
   const projectId = payload.project.id
   let apiCallCount = 0
@@ -96,7 +90,7 @@ export async function uploadData(
   const skippedFrames: string[] = []
 
   try {
-    // Decide which frames need a new version before bumping frame_count.
+    // Decide which frames need a new version.
     const frameList = payload.projectFrames.frames
     const framesToUpload: Array<{
       frame: (typeof frameList)[number]
@@ -117,7 +111,7 @@ export async function uploadData(
         frame,
         detail,
         layers: payload.layers,
-        imageBytes: image?.bytes,
+        imageFingerprint: image?.fingerprint,
       })
 
       onProgress?.(
@@ -144,13 +138,6 @@ export async function uploadData(
       framesToUpload.push({ frame, index, contentHash, section: previousSection })
     }
 
-    const { nextFrameCount } = await resolveProjectForPublish({
-      token,
-      selectedProjectId: projectId,
-      framesToAdd: framesToUpload.length,
-    })
-    apiCallCount++ // list projects
-
     // Progress accounting (project + frames to upload + their layers).
     let layerCount = 0
     for (const { frame } of framesToUpload) {
@@ -169,14 +156,8 @@ export async function uploadData(
         "Selected project no longer exists. Please refresh projects or create one in the dashboard.",
       )
     }
-    const projectPatch: { figma_file_url: string; frame_count?: number } = {
-      figma_file_url: payload.project.figmaFileUrl,
-    }
-    // Only bump frame_count when at least one new version is created.
-    if (framesToUpload.length > 0) {
-      projectPatch.frame_count = nextFrameCount
-    }
-    await updateProjectRecord(token, projectId, projectPatch)
+    // The server keeps projects.frame_count up to date (pb_hooks).
+    await updateProjectRecord(token, projectId, { figma_file_url: payload.project.figmaFileUrl })
     apiCallCount++
 
     // 2. Create frames (changed only) — individual multipart POSTs ─────────

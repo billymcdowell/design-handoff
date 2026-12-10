@@ -7,8 +7,8 @@ Automate or your own service to start a flow.
 
 ## Set one up
 
-1. Sign in to the web app as a designer or a PocketBase Admin, and open
-   **Webhooks** in the sidebar.
+1. Sign in to the web app as a designer, and open **Webhooks** in the
+   sidebar.
 2. Select **Add webhook**. Enter a name, the endpoint URL, and either **All
    events** or the event types you want.
 3. On the webhook's page, select **Send test event**. The result shows straight
@@ -20,9 +20,11 @@ receives records its owner could read through the API, so a webhook never shows
 anyone more than they could already see. Developers can't create webhooks,
 because a webhook makes the server send requests to any URL.
 
-A webhook created by a PocketBase Admin has no owner. It receives every event,
-including the feedback and account events nobody else can subscribe to. Admins
-can also manage all webhooks in PocketBase Admin under `webhooks`.
+Admins don't sign in to the web app; they use PocketBase Admin (`/_/`). A
+webhook created there under `webhooks`, with **owner** left empty, belongs to no
+one. It receives every event, including the feedback and account events nobody
+else can subscribe to. The server fills in its secret, and admins can manage
+every webhook there too.
 
 Links in payloads use PocketBase's **Application URL**. Set it in PocketBase
 Admin → Settings to the address people use to open the app. The Webhooks page

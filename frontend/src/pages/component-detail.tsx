@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { Link, useParams } from "react-router"
 import { ArrowLeft, Box, ExternalLink, X } from "lucide-react"
 import { InspectorPanel } from "@/features/frames/components/inspector"
@@ -6,6 +6,7 @@ import {
   useComponentUsages,
   useLibraryComponent,
   useLibraryComponentVariants,
+  useLibraryComponentVariantSpecs,
 } from "@/hooks/data"
 import { buildFigmaNodeUrl } from "@/lib/figma-url"
 import {
@@ -240,16 +241,26 @@ export default function ComponentDetailPage() {
     return variants.find((v) => v.is_default) ?? variants[0]
   }, [variants, activeVariantKey])
 
-  // Clear selection when switching variants
-  useEffect(() => {
+  // Clear the selection when switching variants (adjusting state during
+  // render, so the canvas never shows the old selection on the new variant).
+  const [selectionVariantId, setSelectionVariantId] = useState(activeVariant?.id)
+  if (selectionVariantId !== activeVariant?.id) {
+    setSelectionVariantId(activeVariant?.id)
     setSelectedLayerId(null)
     setHoveredLayerId(null)
     setContextMenu(null)
-  }, [activeVariant?.id])
+  }
+
+  // Layers and specs are the heavy part of a variant: load them for the
+  // variant on screen only.
+  const { data: specs, isLoading: loadingSpecs } = useLibraryComponentVariantSpecs(
+    activeVariant?.id,
+  )
+  const activeSpecs = specs && specs.id === activeVariant?.id ? specs : undefined
 
   const layers = useMemo(
-    () => paintOrderedLayers(activeVariant?.layers ?? []),
-    [activeVariant],
+    () => paintOrderedLayers(activeSpecs?.layers ?? []),
+    [activeSpecs],
   )
 
   const selectedLayer = useMemo(
@@ -258,13 +269,13 @@ export default function ComponentDetailPage() {
   )
 
   const inspected = useMemo(() => {
-    if (!selectedLayer || !activeVariant) return null
+    if (!selectedLayer || !activeSpecs) return null
     const detail =
-      activeVariant.layer_details?.[selectedLayer.id] ??
-      activeVariant.layer_details?.[selectedLayer.figma_node_id ?? ""] ??
+      activeSpecs.layer_details?.[selectedLayer.id] ??
+      activeSpecs.layer_details?.[selectedLayer.figma_node_id ?? ""] ??
       null
     return transformVariantLayerInspect(selectedLayer, detail)
-  }, [selectedLayer, activeVariant])
+  }, [selectedLayer, activeSpecs])
 
   const preview =
     (activeVariant
@@ -455,7 +466,7 @@ export default function ComponentDetailPage() {
                   )
                 })}
               </div>
-              {loadingVariants && (
+              {(loadingVariants || loadingSpecs) && (
                 <p className="text-muted-foreground text-xs">
                   Loading variant previews…
                 </p>

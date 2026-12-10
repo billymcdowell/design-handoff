@@ -2,18 +2,11 @@ import { useState } from "react"
 import { FoundationsWorkspace } from "@/features/foundations/components/foundations-workspace"
 import { useSharedFoundations } from "@/hooks/data"
 import { removeFoundationSource } from "@/lib/api"
-import { isPocketBaseSuperuser } from "@/lib/auth"
-import { pb } from "@/lib/pocketbase"
-import type { User } from "@/lib/types"
+import { useAuth } from "@/providers/auth-provider"
 
-function canEditFoundations(): boolean {
-  const record = pb.authStore.record as User | null
-  if (!record) return false
-  if (isPocketBaseSuperuser(record)) return true
-  return record.role === "designer"
-}
 
 export default function FoundationsPage() {
+  const { canManage } = useAuth()
   const { data: foundation, isLoading, refetch } = useSharedFoundations()
   const [removingKey, setRemovingKey] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState<string | null>(null)
@@ -51,7 +44,7 @@ export default function FoundationsPage() {
       data={foundation.data}
       variablesCount={foundation.variables_count}
       stylesCount={foundation.styles_count}
-      canRemove={canEditFoundations()}
+      canRemove={canManage}
       removingKey={removingKey}
       removeError={removeError}
       onRemove={(fileKey) => void handleRemove(fileKey)}

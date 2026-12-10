@@ -21,10 +21,8 @@ import {
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { createWebhook, updateWebhook } from "@/lib/api"
-import { isPocketBaseSuperuser } from "@/lib/auth"
 import { toast } from "@/lib/toast"
 import type { Webhook, WebhookEventInfo } from "@/lib/types"
-import { useAuth } from "@/providers/auth-provider"
 import { errorMessage, fieldErrors } from "../lib"
 import { EventPicker, type EventMode } from "./event-picker"
 
@@ -71,7 +69,6 @@ function WebhookForm({
   onCancel: () => void
   onSaved: (webhook: Webhook) => void
 }) {
-  const { user } = useAuth()
   const isEdit = !!webhook
   const [name, setName] = useState(webhook?.name ?? "")
   const [url, setUrl] = useState(webhook?.url ?? "")
@@ -83,9 +80,9 @@ function WebhookForm({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
 
-  // Only webhooks without an owner, which admins create, can receive
-  // feedback and account events.
-  const showAdminEvents = webhook ? !webhook.owner : isPocketBaseSuperuser(user)
+  // Only webhooks without an owner, which admins create in PocketBase Admin,
+  // can receive feedback and account events.
+  const showAdminEvents = !!webhook && !webhook.owner
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()

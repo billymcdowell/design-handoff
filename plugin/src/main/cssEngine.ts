@@ -14,9 +14,30 @@ import type {
   LayerDetail,
   Layout,
   Styles,
+  TextSegment,
   TokenRef,
   Typography,
 } from "../types"
+import { getStyle, getVariable } from "./lookups"
+import {
+  blurCss,
+  boxShadowCss,
+  cssClassName,
+  cssVarName,
+  fillsCss,
+  letterSpacingCss,
+  lineHeightCss,
+  px,
+  radiusCss,
+  rotationCss,
+  round,
+  strokeCss,
+  textDecorationCss,
+  textShadowCss,
+  textTransformCss,
+  topPaintColor,
+  topSolidPaint,
+} from "./paint"
 
 /** Max characters exported for TEXT nodes (keeps payloads bounded). */
 const MAX_TEXT_CHARACTERS = 5000
@@ -103,33 +124,8 @@ export function isNodeVisibleInFrame(
   )
 }
 
-// 11.3 ─────────────────────────────────────────────────────────────────────
-export function rgbToHex(r: number, g: number, b: number): string {
-  const toHex = (n: number) =>
-    Math.round(n * 255)
-      .toString(16)
-      .padStart(2, "0")
-  return `#${toHex(r)}${toHex(g)}${toHex(b)}`
-}
-
-// 11.4 ─────────────────────────────────────────────────────────────────────
-export function getFillColor(fills: unknown): string | undefined {
-  if (!Array.isArray(fills)) return undefined
-  const solid = fills.find(
-    (f) => f.type === "SOLID" && f.visible !== false,
-  ) as SolidPaint | undefined
-  if (solid) return rgbToHex(solid.color.r, solid.color.g, solid.color.b)
-  return undefined
-}
-
-// 11.5 ─────────────────────────────────────────────────────────────────────
-export function getOpacity(node: SceneNode): number {
-  if (!("fills" in node) || !Array.isArray(node.fills)) return 1
-  const solid = node.fills.find(
-    (f) => f.type === "SOLID" && f.visible !== false,
-  ) as SolidPaint | undefined
-  return solid?.opacity !== undefined ? solid.opacity : 1
-}
+// 11.3 ── Colours, fills, strokes and effects live in paint.ts ─────────────
+export { rgbToHex } from "./paint"
 
 // 11.6 ─────────────────────────────────────────────────────────────────────
 function rgbaToCss(color: RGBA): string {
@@ -244,36 +240,6 @@ export function getEffects(effects: unknown): EffectDetail[] | undefined {
     .map(serializeEffect)
     .filter((e): e is EffectDetail => e !== null)
   return serialized.length > 0 ? serialized : undefined
-}
-
-export function getBoxShadow(effects: unknown): string | undefined {
-  if (!Array.isArray(effects)) return undefined
-  const drop = effects.find(
-    (e) => e.type === "DROP_SHADOW" && e.visible !== false,
-  ) as DropShadowEffect | undefined
-  if (drop) {
-    const rgba = rgbaToCss(drop.color)
-    return `${drop.offset.x}px ${drop.offset.y}px ${drop.radius}px ${rgba}`
-  }
-  return undefined
-}
-
-// 11.7 ─────────────────────────────────────────────────────────────────────
-export function getBorderInfo(
-  node: SceneNode,
-): { width: string; color: string } | null {
-  if (!("strokes" in node) || !Array.isArray(node.strokes) || node.strokes.length === 0)
-    return null
-  const stroke = node.strokes[0]
-  if (stroke.type === "SOLID") {
-    const color = rgbToHex(stroke.color.r, stroke.color.g, stroke.color.b)
-    const width =
-      "strokeWeight" in node && typeof node.strokeWeight === "number"
-        ? `${node.strokeWeight}px`
-        : "1px"
-    return { width, color }
-  }
-  return null
 }
 
 // 11.8 ── Auto Layout → flex / grid CSS ─────────────────────────────────────
@@ -701,140 +667,137 @@ async function resolveVariableToken(
   alias: VariableAlias | undefined | null,
 ): Promise<TokenRef | undefined> {
   if (!alias || alias.type !== "VARIABLE_ALIAS" || !alias.id) return undefined
-  const variable = await figma.variables.getVariableByIdAsync(alias.id)
+  const variable = await getVariable(alias.id)
   if (!variable) return undefined
-  return { id: variable.id, name: variable.name }
+  return { id: variable.id, name: variable.name, cssVar: cssVarName(variable) }
 }
 
-function getFirstSolidPaint(paints: unknown): SolidPaint | undefined {
-  if (!Array.isArray(paints)) return undefined
-  return paints.find(
-    (p) => p.type === "SOLID" && p.visible !== false,
-  ) as SolidPaint | undefined
-}
-
-/** Color variable bound to the primary fill (paint-level or node-level). */
+/** Color variable bound to the topmost fill (paint-level or node-level). */
 export async function getFillColorToken(
   node: SceneNode,
 ): Promise<TokenRef | undefined> {
   if ("fills" in node) {
-    const solid = getFirstSolidPaint(node.fills)
-    const fromPaint = await resolveVariableToken(solid?.boundVariables?.color)
+    const fromPaint = await resolveVariableToken(topSolidPaint(node.fills)?.boundVariables?.color)
     if (fromPaint) return fromPaint
   }
   if ("boundVariables" in node) {
     const fills = node.boundVariables?.fills
-    if (fills && fills.length > 0) {
-      return resolveVariableToken(fills[0])
-    }
+    if (fills && fills.length > 0) return resolveVariableToken(fills[fills.length - 1])
   }
   return undefined
 }
 
-/** Color variable bound to the primary stroke. */
+/** Color variable bound to the topmost stroke. */
 export async function getStrokeColorToken(
   node: SceneNode,
 ): Promise<TokenRef | undefined> {
-  if ("strokes" in node && Array.isArray(node.strokes) && node.strokes.length > 0) {
-    const stroke = node.strokes[0]
-    if (stroke.type === "SOLID") {
-      const fromPaint = await resolveVariableToken(stroke.boundVariables?.color)
-      if (fromPaint) return fromPaint
-    }
+  if ("strokes" in node) {
+    const fromPaint = await resolveVariableToken(topSolidPaint(node.strokes)?.boundVariables?.color)
+    if (fromPaint) return fromPaint
   }
   if ("boundVariables" in node) {
     const strokes = node.boundVariables?.strokes
-    if (strokes && strokes.length > 0) {
-      return resolveVariableToken(strokes[0])
-    }
+    if (strokes && strokes.length > 0) return resolveVariableToken(strokes[strokes.length - 1])
   }
   return undefined
 }
 
 async function getTextStyleRef(node: TextNode): Promise<TokenRef | undefined> {
   if (node.textStyleId === figma.mixed || !node.textStyleId) return undefined
-  const style = await figma.getStyleByIdAsync(node.textStyleId)
+  const style = await getStyle(node.textStyleId)
   if (!style) return undefined
   return { id: style.id, name: style.name }
 }
 
 async function getEffectStyleRef(node: SceneNode): Promise<TokenRef | undefined> {
   if (!("effectStyleId" in node) || !node.effectStyleId) return undefined
-  const style = await figma.getStyleByIdAsync(node.effectStyleId)
+  const style = await getStyle(node.effectStyleId)
   if (!style) return undefined
   return { id: style.id, name: style.name }
 }
 
-// 11.9 ── Typography (async — loads the font) ───────────────────────────────
-export async function extractTypography(node: TextNode): Promise<Typography> {
+// 11.9 ── Typography ───────────────────────────────────────────────────────
+const SEGMENT_FIELDS = [
+  "fontName",
+  "fontSize",
+  "fontWeight",
+  "lineHeight",
+  "letterSpacing",
+  "fills",
+  "textDecoration",
+  "textCase",
+] as const
+/** Styled runs kept per text layer, and characters kept per run. */
+const MAX_SEGMENTS = 30
+const MAX_SEGMENT_CHARACTERS = 500
+
+type StyledSegment = Pick<
+  StyledTextSegment,
+  "characters" | "start" | "end" | (typeof SEGMENT_FIELDS)[number]
+>
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function segmentTypography(seg: StyledSegment): TextSegment {
+  return {
+    characters: seg.characters,
+    fontFamily: seg.fontName.family,
+    fontSize: px(seg.fontSize),
+    fontWeight: seg.fontWeight,
+    lineHeight: lineHeightCss(seg.lineHeight, seg.fontSize),
+    letterSpacing: letterSpacingCss(seg.letterSpacing),
+    color: topPaintColor(seg.fills) ?? "transparent",
+    textDecoration: textDecorationCss(seg.textDecoration),
+    textTransform: textTransformCss(seg.textCase),
+  }
+}
+
+/** The node's own values, for empty text (which has no styled runs). */
+function nodeTypography(node: TextNode): TextSegment {
+  const fontSize = typeof node.fontSize === "number" ? node.fontSize : 16
+  return {
+    characters: "",
+    fontFamily: typeof node.fontName === "object" ? node.fontName.family : "inherit",
+    fontSize: px(fontSize),
+    fontWeight: typeof node.fontWeight === "number" ? node.fontWeight : 400,
+    lineHeight: lineHeightCss(node.lineHeight, fontSize),
+    letterSpacing: letterSpacingCss(node.letterSpacing),
+    color: topPaintColor(node.fills) ?? "transparent",
+    textDecoration: textDecorationCss(node.textDecoration),
+    textTransform: textTransformCss(node.textCase),
+  }
+}
+
+function readSegments(node: TextNode): StyledSegment[] {
   try {
-    if (node.fontName !== figma.mixed) {
-      await figma.loadFontAsync(node.fontName)
-    }
-  } catch (e) {
-    console.warn("Failed to load font for typography extraction", e)
+    return node.getStyledTextSegments([...SEGMENT_FIELDS]) as StyledSegment[]
+  } catch {
+    return []
   }
+}
 
-  const fontSizeNum = typeof node.fontSize === "number" ? node.fontSize : 16
-  const fontSize = `${fontSizeNum}px`
-  const fontFamily =
-    node.fontName !== figma.mixed ? node.fontName.family : "Inter"
-  const fontWeight = typeof node.fontWeight === "number" ? node.fontWeight : 400
-
-  let lineHeight: string
-  const lh = node.lineHeight
-  if (lh !== figma.mixed && typeof lh === "object" && "unit" in lh) {
-    if (lh.unit === "PIXELS") lineHeight = `${lh.value}px`
-    else if (lh.unit === "PERCENT")
-      lineHeight = `${Math.round((fontSizeNum * lh.value) / 100)}px`
-    else lineHeight = `${Math.round(fontSizeNum * 1.5)}px`
-  } else {
-    lineHeight = `${Math.round(fontSizeNum * 1.5)}px`
-  }
-
-  let letterSpacing: string
-  const ls = node.letterSpacing
-  if (ls !== figma.mixed && typeof ls === "object" && "unit" in ls) {
-    if (ls.unit === "PIXELS") letterSpacing = `${ls.value}px`
-    else if (ls.unit === "PERCENT")
-      letterSpacing = `${Math.round((fontSizeNum * ls.value) / 100)}px`
-    else letterSpacing = "0px"
-  } else {
-    letterSpacing = "0px"
-  }
-
-  const color = getFillColor(node.fills) || "#374151"
+/** Typography of a text layer. Text with mixed styles reports its longest
+ *  run as the main style, and every run in `segments`. Reading these
+ *  properties doesn't need the font loaded. */
+export async function extractTypography(node: TextNode): Promise<Typography> {
+  const runs = readSegments(node).map(segmentTypography)
+  const main =
+    runs.length > 0
+      ? runs.reduce((a, b) => (b.characters.length > a.characters.length ? b : a))
+      : nodeTypography(node)
 
   let textAlign = "left"
   if (node.textAlignHorizontal === "CENTER") textAlign = "center"
   else if (node.textAlignHorizontal === "RIGHT") textAlign = "right"
-
-  const textDecoration =
-    node.textDecoration === "UNDERLINE"
-      ? "underline"
-      : node.textDecoration === "STRIKETHROUGH"
-        ? "line-through"
-        : "none"
-
-  let textTransform = "none"
-  const textCase = node.textCase
-  if (textCase !== figma.mixed) {
-    if (textCase === "UPPER") textTransform = "uppercase"
-    else if (textCase === "LOWER") textTransform = "lowercase"
-    else if (textCase === "TITLE") textTransform = "capitalize"
-  }
+  else if (node.textAlignHorizontal === "JUSTIFIED") textAlign = "justify"
 
   let characters: string | undefined
   try {
-    const raw = node.characters
-    if (raw) {
-      characters =
-        raw.length > MAX_TEXT_CHARACTERS
-          ? `${raw.slice(0, MAX_TEXT_CHARACTERS)}…`
-          : raw
-    }
+    if (node.characters) characters = truncate(node.characters, MAX_TEXT_CHARACTERS)
   } catch {
-    /* ignore mixed / unloaded */
+    /* ignore */
   }
 
   const [colorToken, textStyle] = await Promise.all([
@@ -843,18 +806,26 @@ export async function extractTypography(node: TextNode): Promise<Typography> {
   ])
 
   return {
-    fontFamily,
-    fontSize,
-    fontWeight,
-    lineHeight,
-    letterSpacing,
-    color,
+    fontFamily: main.fontFamily,
+    fontSize: main.fontSize,
+    fontWeight: main.fontWeight,
+    lineHeight: main.lineHeight,
+    letterSpacing: main.letterSpacing,
+    color: main.color,
     textAlign,
-    textDecoration,
-    textTransform,
+    textDecoration: main.textDecoration,
+    textTransform: main.textTransform,
     ...(characters !== undefined ? { characters } : {}),
     ...(textStyle ? { textStyle } : {}),
     ...(colorToken ? { colorToken } : {}),
+    ...(runs.length > 1
+      ? {
+          segments: runs.slice(0, MAX_SEGMENTS).map((run) => ({
+            ...run,
+            characters: truncate(run.characters, MAX_SEGMENT_CHARACTERS),
+          })),
+        }
+      : {}),
   }
 }
 
@@ -1031,35 +1002,107 @@ export async function extractComponentSpec(
   return undefined
 }
 
-// 11.12 ── generateCSS ──────────────────────────────────────────────────────
-function emitLayoutDeclarations(extraCss: Partial<CSSPropsRecord>): string[] {
-  const lines: string[] = []
-  if (extraCss.display) lines.push(`  display: ${extraCss.display};`)
-  if (extraCss.flexDirection) lines.push(`  flex-direction: ${extraCss.flexDirection};`)
-  if (extraCss.flexWrap) lines.push(`  flex-wrap: ${extraCss.flexWrap};`)
-  if (extraCss.justifyContent) lines.push(`  justify-content: ${extraCss.justifyContent};`)
-  if (extraCss.alignItems) lines.push(`  align-items: ${extraCss.alignItems};`)
-  if (extraCss.alignContent) lines.push(`  align-content: ${extraCss.alignContent};`)
-  if (extraCss.alignSelf) lines.push(`  align-self: ${extraCss.alignSelf};`)
-  if (extraCss.justifySelf) lines.push(`  justify-self: ${extraCss.justifySelf};`)
-  if (extraCss.flexGrow) lines.push(`  flex-grow: ${extraCss.flexGrow};`)
-  if (extraCss.flexShrink) lines.push(`  flex-shrink: ${extraCss.flexShrink};`)
-  if (extraCss.flexBasis) lines.push(`  flex-basis: ${extraCss.flexBasis};`)
-  if (extraCss.gap) lines.push(`  gap: ${extraCss.gap};`)
-  if (extraCss.rowGap) lines.push(`  row-gap: ${extraCss.rowGap};`)
-  if (extraCss.columnGap) lines.push(`  column-gap: ${extraCss.columnGap};`)
-  if (extraCss.gridTemplateColumns)
-    lines.push(`  grid-template-columns: ${extraCss.gridTemplateColumns};`)
-  if (extraCss.gridTemplateRows)
-    lines.push(`  grid-template-rows: ${extraCss.gridTemplateRows};`)
-  if (extraCss.gridAutoFlow) lines.push(`  grid-auto-flow: ${extraCss.gridAutoFlow};`)
-  if (extraCss.gridColumn) lines.push(`  grid-column: ${extraCss.gridColumn};`)
-  if (extraCss.gridRow) lines.push(`  grid-row: ${extraCss.gridRow};`)
-  return lines
+// 11.12 ── Code generation ────────────────────────────────────────────────
+// CSS, React and Tailwind are all rendered from one ordered list of CSS
+// declarations, so the three never disagree.
+
+type Decl = [property: string, value: string]
+
+/** A token-bound value: the variable, with the resolved value as fallback. */
+function withToken(value: string, token: TokenRef | undefined): string {
+  return token?.cssVar ? `var(${token.cssVar}, ${value})` : value
 }
 
-export function generateCSS(
-  className: string,
+function fontFamilyCss(family: string): string {
+  return /^[a-zA-Z-]+$/.test(family) ? family : `"${family.replace(/"/g, '\\"')}"`
+}
+
+function layoutDeclarations(extraCss: Partial<CSSPropsRecord>): Decl[] {
+  const pairs: [keyof CSSPropsRecord, string][] = [
+    ["display", "display"],
+    ["flexDirection", "flex-direction"],
+    ["flexWrap", "flex-wrap"],
+    ["justifyContent", "justify-content"],
+    ["alignItems", "align-items"],
+    ["alignContent", "align-content"],
+    ["alignSelf", "align-self"],
+    ["justifySelf", "justify-self"],
+    ["flexGrow", "flex-grow"],
+    ["flexShrink", "flex-shrink"],
+    ["flexBasis", "flex-basis"],
+    ["gap", "gap"],
+    ["rowGap", "row-gap"],
+    ["columnGap", "column-gap"],
+    ["gridTemplateColumns", "grid-template-columns"],
+    ["gridTemplateRows", "grid-template-rows"],
+    ["gridAutoFlow", "grid-auto-flow"],
+    ["gridColumn", "grid-column"],
+    ["gridRow", "grid-row"],
+  ]
+  return pairs.flatMap(([key, prop]) => {
+    const value = extraCss[key]
+    return value ? [[prop, value] as Decl] : []
+  })
+}
+
+/** Strokes inside the box are a border; outside and centre strokes don't
+ *  take up space, which CSS draws as an outline. Per-side widths need a border. */
+function strokeDeclarations(styles: Styles): Decl[] {
+  const width = styles.borderWidth
+  if (!width || width === "0px" || !styles.borderColor) return []
+  const color = withToken(styles.borderColor, styles.borderColorToken)
+  const style = styles.borderStyle ?? "solid"
+  const perSide = width.includes(" ")
+  if (!perSide && (styles.strokeAlign === "OUTSIDE" || styles.strokeAlign === "CENTER")) {
+    const decls: Decl[] = [["outline", `${width} ${style} ${color}`]]
+    if (styles.strokeAlign === "CENTER") decls.push(["outline-offset", `-${px(parseFloat(width) / 2)}`])
+    return decls
+  }
+  return [
+    ["border-width", width],
+    ["border-style", style],
+    ["border-color", color],
+  ]
+}
+
+function styleDeclarations(styles: Styles, typography: Typography | null): Decl[] {
+  const decls: Decl[] = []
+  if (styles.backgroundColor) {
+    decls.push(["background-color", withToken(styles.backgroundColor, styles.backgroundColorToken)])
+  } else if (styles.background) {
+    decls.push(["background", styles.background])
+  }
+  if (styles.borderRadius) decls.push(["border-radius", styles.borderRadius])
+  decls.push(...strokeDeclarations(styles))
+  if (styles.boxShadow) decls.push(["box-shadow", styles.boxShadow])
+  if (styles.textShadow) decls.push(["text-shadow", styles.textShadow])
+  if (styles.filter) decls.push(["filter", styles.filter])
+  if (styles.backdropFilter) decls.push(["backdrop-filter", styles.backdropFilter])
+  if (styles.transform) decls.push(["transform", styles.transform])
+  if (styles.opacity < 1) decls.push(["opacity", String(round(styles.opacity, 3))])
+
+  if (typography) {
+    decls.push(
+      ["font-family", fontFamilyCss(typography.fontFamily)],
+      ["font-size", typography.fontSize],
+      ["font-weight", String(typography.fontWeight)],
+      ["line-height", typography.lineHeight],
+    )
+    if (typography.letterSpacing !== "0px") decls.push(["letter-spacing", typography.letterSpacing])
+    decls.push(["color", withToken(typography.color, typography.colorToken)])
+    if (typography.textAlign !== "left") decls.push(["text-align", typography.textAlign])
+    if (typography.textDecoration !== "none") {
+      decls.push(["text-decoration", typography.textDecoration])
+    }
+    if (typography.textTransform !== "none") {
+      decls.push(["text-transform", typography.textTransform])
+    }
+  }
+  return decls
+}
+
+/** Everything a layer's code sets, in output order. */
+export function codeDeclarations(
   x: number,
   y: number,
   width: number,
@@ -1068,80 +1111,181 @@ export function generateCSS(
   layout: Layout,
   typography: Typography | null,
   extraCss: Partial<CSSPropsRecord>,
-): string {
-  const lines: string[] = []
+): Decl[] {
+  const decls: Decl[] = []
   const useAbsolute = extraCss.position === "absolute"
-
   if (useAbsolute) {
-    lines.push(`  position: absolute;`)
-    lines.push(`  left: ${x}px;`)
-    lines.push(`  top: ${y}px;`)
+    decls.push(["position", "absolute"], ["left", px(x)], ["top", px(y)])
   } else if (extraCss.position === "relative") {
-    lines.push(`  position: relative;`)
+    decls.push(["position", "relative"])
   }
+  // Explicit sizing from the layout props; fixed px for absolute/freeform layers.
+  const w = extraCss.width ?? (useAbsolute ? px(width) : undefined)
+  const h = extraCss.height ?? (useAbsolute ? px(height) : undefined)
+  if (w !== undefined) decls.push(["width", w])
+  if (h !== undefined) decls.push(["height", h])
 
-  // Prefer explicit sizing from layout props; fall back to fixed px for absolute/freeform
-  if (extraCss.width !== undefined) {
-    lines.push(`  width: ${extraCss.width};`)
-  } else if (useAbsolute) {
-    lines.push(`  width: ${width}px;`)
-  }
-
-  if (extraCss.height !== undefined) {
-    lines.push(`  height: ${extraCss.height};`)
-  } else if (useAbsolute) {
-    lines.push(`  height: ${height}px;`)
-  }
-
-  if (styles.backgroundColor && styles.backgroundColor !== "transparent")
-    lines.push(`  background-color: ${styles.backgroundColor};`)
-  if (styles.borderRadius) lines.push(`  border-radius: ${styles.borderRadius};`)
-  if (styles.borderWidth && styles.borderWidth !== "0px") {
-    lines.push(`  border-width: ${styles.borderWidth};`)
-    lines.push(`  border-style: solid;`)
-    if (styles.borderColor) lines.push(`  border-color: ${styles.borderColor};`)
-  }
-  if (styles.boxShadow) lines.push(`  box-shadow: ${styles.boxShadow};`)
+  decls.push(...styleDeclarations(styles, typography))
 
   if (layout.padding) {
     const p = layout.padding
-    lines.push(`  padding: ${p.top}px ${p.right}px ${p.bottom}px ${p.left}px;`)
+    const sides = [p.top, p.right, p.bottom, p.left]
+    decls.push([
+      "padding",
+      sides.every((v) => v === p.top) ? px(p.top) : sides.map(px).join(" "),
+    ])
   }
 
-  if (typography) {
-    lines.push(`  font-family: ${typography.fontFamily};`)
-    lines.push(`  font-size: ${typography.fontSize};`)
-    lines.push(`  font-weight: ${typography.fontWeight};`)
-    lines.push(`  line-height: ${typography.lineHeight};`)
-    lines.push(`  letter-spacing: ${typography.letterSpacing};`)
-    lines.push(`  color: ${typography.color};`)
-    lines.push(`  text-align: ${typography.textAlign};`)
-  }
+  decls.push(...layoutDeclarations(extraCss))
+  return decls
+}
 
-  lines.push(...emitLayoutDeclarations(extraCss))
+export function generateCSS(className: string, decls: Decl[]): string {
+  if (decls.length === 0) return `.${className} {}`
+  return `.${className} {\n${decls.map(([p, v]) => `  ${p}: ${v};`).join("\n")}\n}`
+}
 
-  return `.${className} {\n${lines.join("\n")}\n}`
+/** React inline style. Whole-px values become numbers, except line-height,
+ *  where a bare number would mean a multiple of the font size. */
+export function generateReact(decls: Decl[]): string {
+  const NUMERIC = /^-?\d+(?:\.\d+)?$/
+  const props = decls.map(([prop, value]) => {
+    const key = prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+    const pxMatch = /^(-?\d+(?:\.\d+)?)px$/.exec(value)
+    if (pxMatch && prop !== "line-height") return `${key}: ${pxMatch[1]}`
+    if (NUMERIC.test(value) && ["opacity", "font-weight", "flex-grow", "flex-shrink"].includes(prop)) {
+      return `${key}: ${value}`
+    }
+    return `${key}: ${JSON.stringify(value)}`
+  })
+  return `{ ${props.join(", ")} }`
 }
 
 // 11.13 ── generateTailwind ─────────────────────────────────────────────────
+/** Arbitrary values use underscores for spaces. */
+function tw(value: string): string {
+  return value.replace(/_/g, "\\_").replace(/\s+/g, "_")
+}
+
 function sizeToTailwind(prefix: "w" | "h", value: string | undefined): string | null {
   if (!value) return null
   if (value === "fit-content") return `${prefix}-fit`
   if (value === "100%") return `${prefix}-full`
   if (value === "auto") return `${prefix}-auto`
-  // px value e.g. "120px"
-  const m = /^(\d+(?:\.\d+)?)px$/.exec(value)
-  if (m) return `${prefix}-[${m[1]}px]`
-  return `${prefix}-[${value}]`
+  return `${prefix}-[${tw(value)}]`
 }
 
-function gapToTailwind(pxValue: string | undefined): string | null {
-  if (!pxValue) return null
-  const n = parseFloat(pxValue)
+/** Tailwind spacing scale (4px steps) where it fits, else an arbitrary value. */
+function spacingClass(prefix: string, value: number | string | undefined): string | null {
+  if (value === undefined) return null
+  const n = typeof value === "number" ? value : parseFloat(value)
   if (Number.isNaN(n)) return null
-  const scaled = n / 4
-  if (Number.isInteger(scaled) && scaled >= 0 && scaled <= 96) return `gap-${scaled}`
-  return `gap-[${pxValue}]`
+  const step = n / 4
+  if (Number.isInteger(step) && step >= 0 && step <= 96) return `${prefix}-${step}`
+  return `${prefix}-[${px(n)}]`
+}
+
+const FONT_WEIGHTS: Record<number, string> = {
+  100: "font-thin",
+  200: "font-extralight",
+  300: "font-light",
+  400: "font-normal",
+  500: "font-medium",
+  600: "font-semibold",
+  700: "font-bold",
+  800: "font-extrabold",
+  900: "font-black",
+}
+
+/** Radii that mean the same in Tailwind 3 and 4. */
+const RADII: Record<string, string> = {
+  "6px": "rounded-md",
+  "8px": "rounded-lg",
+  "12px": "rounded-xl",
+  "16px": "rounded-2xl",
+  "9999px": "rounded-full",
+}
+
+/** Color utilities need a type hint when the value is a var(). */
+function colorClass(prefix: string, value: string): string {
+  return value.startsWith("var(") ? `${prefix}-[color:${tw(value)}]` : `${prefix}-[${tw(value)}]`
+}
+
+function paddingClasses(padding: Layout["padding"]): string[] {
+  if (!padding) return []
+  const { top, right, bottom, left } = padding
+  if (top === right && right === bottom && bottom === left) return [spacingClass("p", top)!]
+  if (top === bottom && left === right) {
+    return [spacingClass("px", left)!, spacingClass("py", top)!]
+  }
+  return [
+    spacingClass("pt", top)!,
+    spacingClass("pr", right)!,
+    spacingClass("pb", bottom)!,
+    spacingClass("pl", left)!,
+  ]
+}
+
+function styleClass([prop, value]: Decl): string[] {
+  switch (prop) {
+    case "background-color":
+      if (value === "#ffffff") return ["bg-white"]
+      if (value === "#000000") return ["bg-black"]
+      return [colorClass("bg", value)]
+    case "background":
+      return [`bg-[${tw(value)}]`]
+    case "border-radius":
+      return [RADII[value] ?? `rounded-[${tw(value)}]`]
+    case "border-width": {
+      const sides = value.split(" ")
+      if (sides.length === 1) return [value === "1px" ? "border" : `border-[${value}]`]
+      return (["t", "r", "b", "l"] as const).map((side, i) =>
+        sides[i] === "1px" ? `border-${side}` : `border-${side}-[${sides[i]}]`,
+      )
+    }
+    case "border-style":
+      return value === "dashed" ? ["border-dashed"] : []
+    case "border-color":
+      return [colorClass("border", value)]
+    case "box-shadow":
+      return [`shadow-[${tw(value)}]`]
+    case "filter": {
+      const blur = /^blur\((.+)\)$/.exec(value)
+      return [blur ? `blur-[${blur[1]}]` : `[filter:${tw(value)}]`]
+    }
+    case "backdrop-filter": {
+      const blur = /^blur\((.+)\)$/.exec(value)
+      return [blur ? `backdrop-blur-[${blur[1]}]` : `[backdrop-filter:${tw(value)}]`]
+    }
+    case "transform": {
+      const rotate = /^rotate\((.+)\)$/.exec(value)
+      return [rotate ? `rotate-[${rotate[1]}]` : `[transform:${tw(value)}]`]
+    }
+    case "opacity": {
+      const pct = round(parseFloat(value) * 100, 1)
+      return [Number.isInteger(pct / 5) ? `opacity-${pct}` : `opacity-[${value}]`]
+    }
+    case "font-size":
+      return [`text-[${value}]`]
+    case "font-weight":
+      return [FONT_WEIGHTS[Number(value)] ?? `font-[${value}]`]
+    case "line-height":
+      return [`leading-[${tw(value)}]`]
+    case "letter-spacing":
+      return [`tracking-[${value}]`]
+    case "color":
+      return [colorClass("text", value)]
+    case "text-align":
+      return [`text-${value}`]
+    case "text-decoration":
+      return [value]
+    case "text-transform":
+      return [value]
+    default:
+      // outline, outline-offset, text-shadow, font-family: arbitrary properties
+      // work the same in Tailwind 3 and 4.
+      return [`[${prop}:${tw(value)}]`]
+  }
 }
 
 export function generateTailwind(
@@ -1159,8 +1303,8 @@ export function generateTailwind(
 
   if (useAbsolute) {
     parts.push("absolute")
-    parts.push(`left-[${x}px]`)
-    parts.push(`top-[${y}px]`)
+    parts.push(`left-[${px(x)}]`)
+    parts.push(`top-[${px(y)}]`)
   } else if (extraCss.position === "relative") {
     parts.push("relative")
   }
@@ -1183,25 +1327,18 @@ export function generateTailwind(
     else if (extraCss.alignContent === "flex-end") parts.push("content-end")
     else if (extraCss.alignContent === "center") parts.push("content-center")
     else if (extraCss.alignContent === "space-between") parts.push("content-between")
-    const gapClass = gapToTailwind(extraCss.gap)
+    const gapClass = spacingClass("gap", extraCss.gap)
     if (gapClass) parts.push(gapClass)
   } else if (extraCss.display === "grid") {
     parts.push("grid")
     if (extraCss.gridTemplateColumns)
-      parts.push(`grid-cols-[${extraCss.gridTemplateColumns.replace(/\s+/g, "_")}]`)
-    if (extraCss.gridTemplateRows)
-      parts.push(`grid-rows-[${extraCss.gridTemplateRows.replace(/\s+/g, "_")}]`)
+      parts.push(`grid-cols-[${tw(extraCss.gridTemplateColumns)}]`)
+    if (extraCss.gridTemplateRows) parts.push(`grid-rows-[${tw(extraCss.gridTemplateRows)}]`)
     if (extraCss.gridAutoFlow === "row") parts.push("grid-flow-row")
-    if (extraCss.columnGap) {
-      const g = gapToTailwind(extraCss.columnGap)
-      if (g) parts.push(g.replace("gap-", "gap-x-"))
-      else parts.push(`gap-x-[${extraCss.columnGap}]`)
-    }
-    if (extraCss.rowGap) {
-      const g = gapToTailwind(extraCss.rowGap)
-      if (g) parts.push(g.replace("gap-", "gap-y-"))
-      else parts.push(`gap-y-[${extraCss.rowGap}]`)
-    }
+    const colGap = spacingClass("gap-x", extraCss.columnGap)
+    if (colGap) parts.push(colGap)
+    const rowGap = spacingClass("gap-y", extraCss.rowGap)
+    if (rowGap) parts.push(rowGap)
     if (extraCss.justifyContent === "flex-start") parts.push("justify-start")
     else if (extraCss.justifyContent === "flex-end") parts.push("justify-end")
     else if (extraCss.justifyContent === "center") parts.push("justify-center")
@@ -1220,154 +1357,19 @@ export function generateTailwind(
   else if (extraCss.alignSelf === "center") parts.push("self-center")
   else if (extraCss.alignSelf === "stretch") parts.push("self-stretch")
   if (extraCss.justifySelf === "stretch") parts.push("justify-self-stretch")
-  if (extraCss.gridColumn) parts.push(`col-[${extraCss.gridColumn.replace(/\s+/g, "_")}]`)
-  if (extraCss.gridRow) parts.push(`row-[${extraCss.gridRow.replace(/\s+/g, "_")}]`)
+  if (extraCss.gridColumn) parts.push(`col-[${tw(extraCss.gridColumn)}]`)
+  if (extraCss.gridRow) parts.push(`row-[${tw(extraCss.gridRow)}]`)
 
   // Sizing
-  const wClass = sizeToTailwind(
-    "w",
-    extraCss.width ?? (useAbsolute ? `${width}px` : undefined),
-  )
-  const hClass = sizeToTailwind(
-    "h",
-    extraCss.height ?? (useAbsolute ? `${height}px` : undefined),
-  )
+  const wClass = sizeToTailwind("w", extraCss.width ?? (useAbsolute ? px(width) : undefined))
+  const hClass = sizeToTailwind("h", extraCss.height ?? (useAbsolute ? px(height) : undefined))
   if (wClass) parts.push(wClass)
   if (hClass) parts.push(hClass)
 
-  const bg = styles.backgroundColor
-  if (bg && bg !== "transparent") {
-    const upper = bg.toUpperCase()
-    if (upper === "#FFFFFF" || upper === "#FFF" || bg.toLowerCase() === "white")
-      parts.push("bg-white")
-    else if (upper === "#3B82F6" || upper === "#007AFF") parts.push("bg-blue-500")
-    else if (upper === "#10B981") parts.push("bg-emerald-500")
-    else parts.push(`bg-[${bg}]`)
-  }
-
-  if (styles.borderRadius) {
-    const r = styles.borderRadius
-    if (r === "8px") parts.push("rounded-lg")
-    else if (r === "12px") parts.push("rounded-xl")
-    else if (r === "16px") parts.push("rounded-2xl")
-    else parts.push(`rounded-[${r}]`)
-  }
-
-  if (styles.boxShadow) parts.push("shadow-md")
-
-  if (layout.padding) {
-    const p = layout.padding
-    if (p.top === p.right && p.right === p.bottom && p.bottom === p.left) {
-      parts.push(`p-${Math.round(p.top / 4)}`)
-    } else {
-      parts.push(`px-${Math.round(p.left / 4)}`)
-      parts.push(`py-${Math.round(p.top / 4)}`)
-    }
-  }
-
-  if (typography) {
-    parts.push("font-sans")
-    parts.push(`text-[${typography.fontSize}]`)
-    const fw = Number(typography.fontWeight)
-    if (fw >= 700) parts.push("font-bold")
-    else if (fw >= 600) parts.push("font-semibold")
-    parts.push(`leading-[${typography.lineHeight}]`)
-    parts.push(`tracking-[${typography.letterSpacing}]`)
-    parts.push(`text-[${typography.color}]`)
-  }
+  for (const decl of styleDeclarations(styles, typography)) parts.push(...styleClass(decl))
+  parts.push(...paddingClasses(layout.padding))
 
   return parts.join(" ")
-}
-
-// 11.14 ── generateReact (inline style object literal) ──────────────────────
-function cssSizeToReact(value: string): string {
-  const m = /^(\d+(?:\.\d+)?)px$/.exec(value)
-  if (m) return m[1] // numeric px for React inline styles
-  return `'${value}'`
-}
-
-export function generateReact(
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  styles: Styles,
-  layout: Layout,
-  typography: Typography | null,
-  extraCss: Partial<CSSPropsRecord>,
-): string {
-  const props: string[] = []
-  const useAbsolute = extraCss.position === "absolute"
-
-  if (useAbsolute) {
-    props.push(`position: 'absolute'`)
-    props.push(`left: ${x}`)
-    props.push(`top: ${y}`)
-  } else if (extraCss.position === "relative") {
-    props.push(`position: 'relative'`)
-  }
-
-  if (extraCss.width !== undefined) {
-    props.push(`width: ${cssSizeToReact(extraCss.width)}`)
-  } else if (useAbsolute) {
-    props.push(`width: ${width}`)
-  }
-
-  if (extraCss.height !== undefined) {
-    props.push(`height: ${cssSizeToReact(extraCss.height)}`)
-  } else if (useAbsolute) {
-    props.push(`height: ${height}`)
-  }
-
-  if (styles.backgroundColor && styles.backgroundColor !== "transparent")
-    props.push(`backgroundColor: '${styles.backgroundColor}'`)
-  if (styles.borderRadius)
-    props.push(`borderRadius: ${parseFloat(styles.borderRadius)}`)
-  if (styles.borderWidth && styles.borderWidth !== "0px") {
-    props.push(`borderWidth: ${parseFloat(styles.borderWidth)}`)
-    props.push(`borderStyle: 'solid'`)
-    if (styles.borderColor) props.push(`borderColor: '${styles.borderColor}'`)
-  }
-  if (styles.boxShadow) props.push(`boxShadow: '${styles.boxShadow}'`)
-
-  if (layout.padding) {
-    const p = layout.padding
-    props.push(`padding: '${p.top}px ${p.right}px ${p.bottom}px ${p.left}px'`)
-  }
-
-  if (typography) {
-    props.push(`fontFamily: '${typography.fontFamily}'`)
-    props.push(`fontSize: '${typography.fontSize}'`)
-    props.push(`fontWeight: ${JSON.stringify(typography.fontWeight)}`)
-    props.push(`lineHeight: '${typography.lineHeight}'`)
-    props.push(`letterSpacing: '${typography.letterSpacing}'`)
-    props.push(`color: '${typography.color}'`)
-    props.push(`textAlign: '${typography.textAlign}'`)
-  }
-
-  if (extraCss.display) props.push(`display: '${extraCss.display}'`)
-  if (extraCss.flexDirection) props.push(`flexDirection: '${extraCss.flexDirection}'`)
-  if (extraCss.flexWrap) props.push(`flexWrap: '${extraCss.flexWrap}'`)
-  if (extraCss.justifyContent) props.push(`justifyContent: '${extraCss.justifyContent}'`)
-  if (extraCss.alignItems) props.push(`alignItems: '${extraCss.alignItems}'`)
-  if (extraCss.alignContent) props.push(`alignContent: '${extraCss.alignContent}'`)
-  if (extraCss.alignSelf) props.push(`alignSelf: '${extraCss.alignSelf}'`)
-  if (extraCss.justifySelf) props.push(`justifySelf: '${extraCss.justifySelf}'`)
-  if (extraCss.flexGrow) props.push(`flexGrow: ${extraCss.flexGrow}`)
-  if (extraCss.flexShrink) props.push(`flexShrink: ${extraCss.flexShrink}`)
-  if (extraCss.flexBasis) props.push(`flexBasis: '${extraCss.flexBasis}'`)
-  if (extraCss.gap) props.push(`gap: '${extraCss.gap}'`)
-  if (extraCss.rowGap) props.push(`rowGap: '${extraCss.rowGap}'`)
-  if (extraCss.columnGap) props.push(`columnGap: '${extraCss.columnGap}'`)
-  if (extraCss.gridTemplateColumns)
-    props.push(`gridTemplateColumns: '${extraCss.gridTemplateColumns}'`)
-  if (extraCss.gridTemplateRows)
-    props.push(`gridTemplateRows: '${extraCss.gridTemplateRows}'`)
-  if (extraCss.gridAutoFlow) props.push(`gridAutoFlow: '${extraCss.gridAutoFlow}'`)
-  if (extraCss.gridColumn) props.push(`gridColumn: '${extraCss.gridColumn}'`)
-  if (extraCss.gridRow) props.push(`gridRow: '${extraCss.gridRow}'`)
-
-  return `{ ${props.join(", ")} }`
 }
 
 // 11.10 ── nodeToLayer (hierarchical, sync) ─────────────────────────────────
@@ -1445,36 +1447,51 @@ export async function nodeToLayerDetail(
     }
   }
 
-  const fills = "fills" in node ? node.fills : undefined
-  const backgroundColor =
-    getFillColor(fills) || (node.type === "TEXT" ? "transparent" : "#F3F4F6")
-  const borderRadius =
-    "cornerRadius" in node && typeof node.cornerRadius === "number"
-      ? `${Math.round(node.cornerRadius)}px`
-      : undefined
-  const border = getBorderInfo(node)
+  const isText = node.type === "TEXT"
+  // A rotated layer's code uses its own size and a rotate(); the bounds
+  // above are the box around the rotated shape, for the overlays.
+  const transform = "rotation" in node ? rotationCss(node.rotation) : undefined
+  const ownWidth = transform ? round(node.width) : width
+  const ownHeight = transform ? round(node.height) : height
+
+  // Text fills are the text colour (see typography), not a background.
+  const fill = !isText && "fills" in node ? fillsCss(node.fills, ownWidth, ownHeight) : {}
+  const stroke = strokeCss(node as Parameters<typeof strokeCss>[0])
   const nodeEffects = "effects" in node ? node.effects : undefined
-  const boxShadow = getBoxShadow(nodeEffects)
+  const blur = blurCss(nodeEffects)
   const effects = getEffects(nodeEffects)
-  const opacity = getOpacity(node)
+  const opacity = "opacity" in node && typeof node.opacity === "number" ? node.opacity : 1
 
   const [fillColorToken, borderColorToken, effectStyle, typography, component] =
     await Promise.all([
-      node.type === "TEXT" ? Promise.resolve(undefined) : getFillColorToken(node),
-      getStrokeColorToken(node),
+      isText || !fill.backgroundColor ? Promise.resolve(undefined) : getFillColorToken(node),
+      stroke ? getStrokeColorToken(node) : Promise.resolve(undefined),
       getEffectStyleRef(node),
-      node.type === "TEXT"
-        ? extractTypography(node as TextNode)
-        : Promise.resolve(null),
+      isText ? extractTypography(node as TextNode) : Promise.resolve(null),
       extractComponentSpec(node),
     ])
 
   const styles: Styles = {
-    backgroundColor,
-    borderRadius,
-    borderWidth: border?.width || "0px",
-    borderColor: border?.color || "transparent",
-    boxShadow,
+    ...fill,
+    ...(() => {
+      const radius = radiusCss(node as Parameters<typeof radiusCss>[0])
+      return radius ? { borderRadius: radius } : {}
+    })(),
+    ...(stroke
+      ? {
+          borderWidth: stroke.width,
+          borderColor: stroke.color,
+          borderStyle: stroke.style,
+          strokeAlign: stroke.align,
+        }
+      : {}),
+    ...(() => {
+      const shadow = isText ? undefined : boxShadowCss(nodeEffects)
+      const textShadow = isText ? textShadowCss(nodeEffects) : undefined
+      return { ...(shadow ? { boxShadow: shadow } : {}), ...(textShadow ? { textShadow } : {}) }
+    })(),
+    ...blur,
+    ...(transform ? { transform } : {}),
     opacity,
     ...(effects ? { effects } : {}),
     ...(fillColorToken ? { backgroundColorToken: fillColorToken } : {}),
@@ -1482,25 +1499,25 @@ export async function nodeToLayerDetail(
     ...(effectStyle ? { effectStyle } : {}),
   }
 
-  const extraCss = buildLayoutCss(node, width, height)
+  const extraCss = buildLayoutCss(node, ownWidth, ownHeight)
 
   // Absolute children inside Auto Layout use parent-relative x/y (node.x/y).
   // Freeform layers keep frame-relative bounds for overlay/inspect consistency.
-  const codeX =
-    extraCss.position === "absolute" && isAbsoluteLayoutChild(node)
-      ? Math.round(node.x)
-      : x
-  const codeY =
-    extraCss.position === "absolute" && isAbsoluteLayoutChild(node)
-      ? Math.round(node.y)
-      : y
+  // A rotated layer is placed so its centre matches the rotated shape's.
+  let codeX =
+    extraCss.position === "absolute" && isAbsoluteLayoutChild(node) ? Math.round(node.x) : x
+  let codeY =
+    extraCss.position === "absolute" && isAbsoluteLayoutChild(node) ? Math.round(node.y) : y
+  if (transform && !isAbsoluteLayoutChild(node)) {
+    codeX = round(x + (width - ownWidth) / 2)
+    codeY = round(y + (height - ownHeight) / 2)
+  }
 
-  const className = node.name.toLowerCase().replace(/\s+/g, "-")
-
+  const decls = codeDeclarations(codeX, codeY, ownWidth, ownHeight, styles, layout, typography, extraCss)
   const code: Code = {
-    css: generateCSS(className, codeX, codeY, width, height, styles, layout, typography, extraCss),
-    tailwind: generateTailwind(codeX, codeY, width, height, styles, layout, typography, extraCss),
-    react: generateReact(codeX, codeY, width, height, styles, layout, typography, extraCss),
+    css: generateCSS(cssClassName(node.name), decls),
+    tailwind: generateTailwind(codeX, codeY, ownWidth, ownHeight, styles, layout, typography, extraCss),
+    react: generateReact(decls),
   }
 
   return {

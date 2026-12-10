@@ -23,30 +23,15 @@ export async function fetchProjectsFromApi(token: string): Promise<Project[]> {
   return records.map(mapProjectRecord)
 }
 
-export interface ProjectResolveResult {
-  selectedProject: Project
-  existingFrameCount: number
-  nextFrameCount: number
-}
-
-/** Resolve the selected project and compute the next frame count for upload. */
+/** Confirms the selected project still exists before extracting anything. */
 export async function resolveProjectForPublish(args: {
   token: string
   selectedProjectId: string
-  framesToAdd: number
-}): Promise<ProjectResolveResult> {
-  const { token, selectedProjectId, framesToAdd } = args
-  const projects = await fetchProjectsFromApi(token)
-
-  const selectedProject = projects.find((p) => p.id === selectedProjectId)
+}): Promise<Project> {
+  const projects = await fetchProjectsFromApi(args.token)
+  const selectedProject = projects.find((p) => p.id === args.selectedProjectId)
   if (!selectedProject) {
-    throw new Error(
-      "Selected project not found. Please refresh projects and try again.",
-    )
+    throw new Error("Selected project not found. Please refresh projects and try again.")
   }
-
-  const existingFrameCount = selectedProject.frameCount || 0
-  const nextFrameCount = existingFrameCount + framesToAdd
-
-  return { selectedProject, existingFrameCount, nextFrameCount }
+  return selectedProject
 }

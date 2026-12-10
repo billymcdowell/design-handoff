@@ -20,55 +20,26 @@ onRecordCreateRequest((e) => {
   e.next()
 }, "users")
 
+// First Microsoft sign-in creates the account. It always starts as a
+// developer, and DH_ALLOWED_EMAIL_DOMAINS (comma-separated, e.g.
+// "example.com,example.co.uk") limits which work accounts may sign up.
+// Existing accounts and accounts an admin creates are not affected.
 onRecordAuthWithOAuth2Request((e) => {
   if (e.isNewRecord) {
+    const allowed = require(`${__hooks}/lib/config.js`).allowedEmailDomains()
+    if (allowed.length > 0) {
+      const email = String((e.oAuth2User && e.oAuth2User.email) || e.createData.email || "").toLowerCase()
+      const domain = email.slice(email.lastIndexOf("@") + 1)
+      if (!email.includes("@") || !allowed.includes(domain)) {
+        throw new ForbiddenError("This email domain can't sign up here. Ask an admin to create your account.")
+      }
+    }
     e.createData["role"] = "developer"
   }
   e.next()
 }, "users")
 
-// oauth_sessions: never accept a token on create (plugin only opens an empty
-// relay). Prevents planting a forged JWT without completing Microsoft login.
-onRecordCreate((e) => {
-  e.record.set("token", "")
-  e.next()
-}, "oauth_sessions")
-
-// oauth_sessions: single-use — reject updates once a token is already set.
-onRecordUpdate((e) => {
-  const previous = e.record.original()
-  if (previous && previous.getString("token")) {
-    throw new BadRequestError("OAuth session already consumed.")
-  }
-  e.next()
-}, "oauth_sessions")
-
-// Expire abandoned oauth_sessions (~5 min TTL). Runs every minute.
-cronAdd("cleanup_oauth_sessions", "* * * * *", () => {
-  const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString().replace("T", " ")
-  try {
-    const records = $app.findRecordsByFilter(
-      "oauth_sessions",
-      "created < {:cutoff}",
-      "",
-      200,
-      0,
-      { cutoff },
-    )
-    for (const record of records) {
-      try {
-        $app.delete(record)
-      } catch (_) {
-        /* ignore per-record failures */
-      }
-    }
-  } catch (_) {
-    /* collection may not exist yet during first boot */
-  }
-})
-
-// projects.frame_count counts screens, not versions, and follows deletes. The
-// plugin still bumps it on publish; these hooks correct it as frames land.
+// projects.frame_count counts screens, not versions, and follows deletes.
 onRecordAfterCreateSuccess((e) => {
   require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
   e.next()
@@ -78,6 +49,22 @@ onRecordAfterDeleteSuccess((e) => {
   require(`${__hooks}/frame-count.js`)(e.app, e.record.getString("project"))
   e.next()
 }, "frames")
+
+// Foundations and the component catalogue are shared rows that the plugin
+// and the web app read, merge and write back. A write that carries
+// expected_updated is refused when someone else saved in between, so the
+// client re-reads and merges instead of overwriting their changes.
+onRecordUpdateRequest(
+  (e) => {
+    const expected = e.requestInfo().body.expected_updated
+    if (expected !== undefined && expected !== e.record.original().getString("updated")) {
+      throw new ApiError(409, "Someone else saved this at the same time. Try again.")
+    }
+    e.next()
+  },
+  "foundations",
+  "component_libraries",
+)
 
 // Serve the Vite build from pb_public. The second arg enables index.html
 // fallback so React Router client routes (e.g. /projects/:id, /oauth/callback)

@@ -106,7 +106,7 @@ export function ProjectSectionsView({
   const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<Section | null>(null)
   const [deleting, setDeleting] = useState<Section | null>(null)
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [rawSelectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [activeFrameId, setActiveFrameId] = useState<string | null>(null)
   const [draggingIds, setDraggingIds] = useState<string[]>([])
   const [moving, setMoving] = useState(false)
@@ -124,16 +124,12 @@ export function ProjectSectionsView({
     return map
   }, [frames])
 
-  useEffect(() => {
-    setSelectedIds((prev) => {
-      if (prev.size === 0) return prev
-      const next = new Set<string>()
-      for (const id of prev) {
-        if (frameById.has(id)) next.add(id)
-      }
-      return next.size === prev.size ? prev : next
-    })
-  }, [frameById])
+  // Ignore selected frames that are gone (deleted, or filtered out by search).
+  const selectedIds = useMemo(() => {
+    if (rawSelectedIds.size === 0) return rawSelectedIds
+    const kept = new Set([...rawSelectedIds].filter((id) => frameById.has(id)))
+    return kept.size === rawSelectedIds.size ? rawSelectedIds : kept
+  }, [rawSelectedIds, frameById])
 
   const groups = useMemo((): FrameGroup[] => {
     const bySection = new Map<string, Frame[]>()
@@ -527,9 +523,8 @@ function SectionGroup({
   const { setNodeRef, isOver } = useDroppable({ id: droppableId })
   const showMenu = canManage || !!onCopyLink
 
-  useEffect(() => {
-    if ((isOver || forceOpen) && !open) setOpen(true)
-  }, [isOver, forceOpen, open])
+  // Open when a frame is dragged over it, or when asked to.
+  if ((isOver || forceOpen) && !open) setOpen(true)
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="space-y-3">
@@ -596,13 +591,16 @@ function SectionFormDialog({
   onOpenChange: (v: boolean) => void
   onSaved: () => void
 }) {
-  const [name, setName] = useState("")
+  const [name, setName] = useState(section?.name ?? "")
   const [saving, setSaving] = useState(false)
   const isEdit = !!section
 
-  useEffect(() => {
+  // Reset the name each time the dialog opens.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
     if (open) setName(section?.name ?? "")
-  }, [open, section])
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()

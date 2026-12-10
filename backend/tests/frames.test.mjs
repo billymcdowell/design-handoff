@@ -1,4 +1,4 @@
-// Frames, layers and project frame counts.
+// Project frame counts and frame previews. Layer rules are in content.test.mjs.
 
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
@@ -133,62 +133,6 @@ describe("project frame count", () => {
       { stdio: "pipe" },
     )
     assert.equal(await frameCount(project), 2)
-  })
-})
-
-describe("layers", () => {
-  test("accept Figma slot layers", async () => {
-    const project = await createProject("Slots")
-    const frame = await createFrame(project, "Card")
-    const slot = await create("layers", {
-      frame: frame.id,
-      name: "Content slot",
-      type: "SLOT",
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 50,
-    })
-    assert.equal(slot.type, "SLOT")
-
-    const unknown = await server.api("/api/collections/layers/records", {
-      method: "POST",
-      token: designer.token,
-      json: { frame: frame.id, name: "Nope", type: "NOT_A_NODE" },
-    })
-    assert.equal(unknown.status, 400, "the type is still checked")
-  })
-
-  test("a big frame's layer specs load in one query filtered by frame", async () => {
-    const project = await createProject("Big screen")
-    const frame = await createFrame(project, "Dashboard")
-    const LAYERS = 150
-    for (let i = 0; i < LAYERS; i++) {
-      const layer = await create("layers", {
-        frame: frame.id,
-        name: `Layer ${i}`,
-        type: "FRAME",
-        x: 0,
-        y: i * 10,
-        width: 100,
-        height: 10,
-      })
-      await create("layer_details", {
-        layer: layer.id,
-        layout: { padding: { top: 4, right: 8, bottom: 4, left: 8 } },
-        styles: {},
-        code: {},
-      })
-    }
-    // The query the frame viewer makes for padding overlays and components.
-    const filter = encodeURIComponent(`layer.frame = "${frame.id}"`)
-    const res = await server.api(
-      `/api/collections/layer_details/records?perPage=500&filter=${filter}&fields=layer,layout,component`,
-      { token: designer.token },
-    )
-    assert.equal(res.status, 200, JSON.stringify(res.body))
-    assert.equal(res.body.items.length, LAYERS)
-    assert.deepEqual(res.body.items[0].layout.padding, { top: 4, right: 8, bottom: 4, left: 8 })
   })
 })
 

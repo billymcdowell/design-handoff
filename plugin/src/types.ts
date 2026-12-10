@@ -92,6 +92,8 @@ export interface Layout {
 export interface TokenRef {
   id: string
   name: string
+  /** CSS variable the web app's foundations export defines, e.g. "--brand-primary". */
+  cssVar?: string
 }
 
 /** A single Figma effect, serialized for the frame inspector. */
@@ -105,11 +107,28 @@ export interface EffectDetail {
 }
 
 export interface Styles {
-  backgroundColor: string
+  /** Set when the layer shows a single solid colour; absent when it has no fill. */
+  backgroundColor?: string
+  /** CSS `background` for gradients or several visible fills. */
+  background?: string
+  /** The layer has an image or video fill. */
+  imageFill?: boolean
   borderRadius?: string
+  /** "1px", or "top right bottom left" when the sides differ. */
   borderWidth?: string
   borderColor?: string
+  borderStyle?: "solid" | "dashed"
+  /** Where Figma draws the stroke. Outside and centre strokes become `outline` in code. */
+  strokeAlign?: "INSIDE" | "OUTSIDE" | "CENTER"
   boxShadow?: string
+  textShadow?: string
+  /** Layer blur, e.g. "blur(4px)". */
+  filter?: string
+  /** Background blur, e.g. "blur(8px)". */
+  backdropFilter?: string
+  /** CSS transform for a rotated layer, e.g. "rotate(-15deg)". */
+  transform?: string
+  /** Layer opacity, 0–1 (fill opacity is part of the colours). */
   opacity: number
   /** Per-effect breakdown (drop shadow, blurs, noise, glass, etc.). */
   effects?: EffectDetail[]
@@ -119,6 +138,19 @@ export interface Styles {
   borderColorToken?: TokenRef
   /** Applied local/library effect style (shadows, blurs, etc.). */
   effectStyle?: TokenRef
+}
+
+/** One run of text with its own style, in a text layer with mixed styles. */
+export interface TextSegment {
+  characters: string
+  fontFamily: string
+  fontSize: string
+  fontWeight: number
+  lineHeight: string
+  letterSpacing: string
+  color: string
+  textDecoration: string
+  textTransform: string
 }
 
 export interface Typography {
@@ -137,6 +169,9 @@ export interface Typography {
   textStyle?: TokenRef
   /** Color variable bound to the text fill. */
   colorToken?: TokenRef
+  /** Each differently styled run, when the text mixes styles. The fields
+   *  above then describe the longest run. */
+  segments?: TextSegment[]
 }
 
 export interface Code {
@@ -190,6 +225,8 @@ export interface UploadedFrameLink {
 export interface UploadProgress {
   current: number
   total: number
+  /** When this progress arrived (ms), for the time estimate. */
+  updatedAt?: number
   currentItemName: string
   status: UploadStatus
   apiCallCount?: number

@@ -25,22 +25,31 @@ test.describe("header and sidebar", () => {
     await expect(page).toHaveURL(`/frame/${latest.id}?projectId=${project.id}`)
   })
 
-  test("Copy MCP config copies a ready config signed in as you", async ({ page, context, baseURL, designer, signIn }) => {
+  test("Connect an AI assistant creates and copies a working MCP config", async ({ page, context, baseURL, designer, signIn }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"])
     await signIn(designer)
     await page.goto("/projects")
 
-    await page.getByRole("button", { name: "Copy MCP config" }).click()
-    await expect(page.getByText("MCP config copied")).toBeVisible()
-    await expect(page.getByText(/The token expires \w{3} \d{1,2}\./)).toBeVisible()
+    await page.getByRole("button", { name: "Connect an AI assistant" }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByRole("button", { name: "Create MCP config" }).click()
+    const field = dialog.getByRole("textbox", { name: "MCP config" })
+    await expect(field).toBeVisible()
+    await expect(dialog.getByText(/token works until \w{3} \d{1,2}, \d{4}\./)).toBeVisible()
 
-    const config = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+    const shown = await field.inputValue()
+    await dialog.getByRole("button", { name: "Copy", exact: true }).click()
+    await expect(page.getByText("MCP config copied").first()).toBeVisible()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(shown)
+
+    const config = JSON.parse(shown)
     const { env } = config.mcpServers["design-handoff"]
     expect(env.DESIGN_HANDOFF_URL).toBe(new URL(baseURL!).origin)
-    const token = await page.evaluate(() => JSON.parse(localStorage.getItem("pocketbase_auth")!).token)
-    expect(env.DESIGN_HANDOFF_TOKEN).toBe(token)
+    // A token of its own, not this browser's session.
+    const session = await page.evaluate(() => JSON.parse(localStorage.getItem("pocketbase_auth")!).token)
+    expect(env.DESIGN_HANDOFF_TOKEN).not.toBe(session)
 
-    // The copied token is one the MCP server can use.
+    // The token is one the MCP server can use.
     const res = await fetch(`${env.DESIGN_HANDOFF_URL}/api/collections/projects/records?perPage=1`, {
       headers: { Authorization: env.DESIGN_HANDOFF_TOKEN },
     })

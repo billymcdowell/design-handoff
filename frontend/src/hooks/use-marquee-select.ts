@@ -128,15 +128,14 @@ export function useMarqueeSelect({
   )
 
   useEffect(() => {
-    if (!enabled) {
-      setRect(null)
-      originRef.current = null
-    }
+    if (!enabled) originRef.current = null
   }, [enabled])
 
+  // A selection in progress ends when selecting is turned off.
+  const visibleRect = enabled ? rect : null
   return {
-    rect,
-    isSelecting: rect !== null,
+    rect: visibleRect,
+    isSelecting: visibleRect !== null,
     onPointerDown,
   }
 }

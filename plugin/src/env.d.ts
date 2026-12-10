@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  readonly VITE_API_URL: string
-  /** Optional web app origin for share links; defaults to VITE_API_URL. */
+  /** Optional server suggested on first run. */
+  readonly VITE_API_URL?: string
+  /** Optional web app origin for the preset server, if not the same host. */
   readonly VITE_APP_URL?: string
 }
 

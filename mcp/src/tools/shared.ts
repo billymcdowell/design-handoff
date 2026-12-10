@@ -1,72 +1,64 @@
-import type { CodeFormat, Layer, LayerDetail, LayerSpecs, SpecLayer } from "../types.js"
-import { layersOrFilter } from "../filter.js"
+import type { CodeFormat, Frame, LayerDetail } from "../types.js"
+import { escapeFilterValue } from "../filter.js"
 import { getPb } from "../pb.js"
 
-const DETAIL_CHUNK_SIZE = 50
+export const ALL_CODE_FORMATS: CodeFormat[] = ["css", "tailwind", "react"]
 
-export function toLayerSpecs(
-  detail: LayerDetail | undefined,
-  options: { includeCode: boolean; codeFormats: CodeFormat[] }
-): LayerSpecs | null {
-  if (!detail) return null
-
-  const specs: LayerSpecs = {
-    layout: detail.layout,
-    styles: detail.styles,
-    typography: detail.typography ?? null,
-    component: detail.component,
+export function codeOptions(
+  args: { include_code?: boolean; code_formats?: CodeFormat[] },
+  includeByDefault: boolean,
+) {
+  return {
+    includeCode: args.include_code ?? includeByDefault,
+    codeFormats: args.code_formats?.length ? args.code_formats : ALL_CODE_FORMATS,
   }
-
-  if (options.includeCode && detail.code) {
-    const code: NonNullable<LayerSpecs["code"]> = {}
-    for (const format of options.codeFormats) {
-      const value = detail.code[format]
-      if (value !== undefined) code[format] = value
-    }
-    if (Object.keys(code).length > 0) specs.code = code
-  }
-
-  return specs
 }
 
-export function mergeLayersWithDetails(
-  layers: Layer[],
-  detailsByLayerId: Map<string, LayerDetail>,
-  options: { includeCode: boolean; codeFormats: CodeFormat[] }
-): SpecLayer[] {
-  return layers.map((layer) => ({
-    id: layer.id,
-    name: layer.name,
-    type: layer.type,
-    parent: layer.parent,
-    x: layer.x,
-    y: layer.y,
-    width: layer.width,
-    height: layer.height,
-    sort_order: layer.sort_order,
-    figma_node_id: layer.figma_node_id,
-    specs: toLayerSpecs(detailsByLayerId.get(layer.id), options),
-  }))
-}
-
-/** Batch-fetch layer_details for many layer ids (chunked OR filters). */
+/** Every layer's specs in a frame, in one query, keyed by layer id. */
 export async function fetchLayerDetailsMap(
-  layerIds: string[]
+  frameId: string,
+  options: { includeCode: boolean },
 ): Promise<Map<string, LayerDetail>> {
+  const fields = ["layer", "layout", "styles", "typography", "component"]
+  if (options.includeCode) fields.push("code")
+  const details = await getPb().collection("layer_details").getFullList<LayerDetail>({
+    filter: `layer.frame = "${escapeFilterValue(frameId)}"`,
+    fields: fields.join(","),
+    batch: 1000,
+  })
+  return new Map(details.map((detail) => [detail.layer, detail]))
+}
+
+/** Claude reads images up to 5 MB; stay well under that after base64. */
+const MAX_IMAGE_BYTES = 3_500_000
+/** Largest first. Both are listed as thumbs on frames.image, so PocketBase
+ *  resizes rather than sending the full 2× export. */
+const IMAGE_THUMBS = ["1568x1568f", "800x0"]
+
+/**
+ * The screen image as MCP image content, or null when the frame has no
+ * uploaded image or it can't be read. Asks for a file token, so it works
+ * when files are private (DH_PRIVATE_FILES).
+ */
+export async function fetchFrameImage(
+  frame: Frame,
+): Promise<{ type: "image"; data: string; mimeType: string } | null> {
+  if (!frame.image) return null
   const pb = getPb()
-  const map = new Map<string, LayerDetail>()
-  if (layerIds.length === 0) return map
-
-  for (let i = 0; i < layerIds.length; i += DETAIL_CHUNK_SIZE) {
-    const chunk = layerIds.slice(i, i + DETAIL_CHUNK_SIZE)
-    const filter = layersOrFilter(chunk)
-    const details = await pb.collection("layer_details").getFullList<LayerDetail>({
-      filter,
-    })
-    for (const d of details) {
-      map.set(d.layer, d)
+  try {
+    const token = await pb.files.getToken()
+    for (const thumb of IMAGE_THUMBS) {
+      const res = await fetch(pb.files.getURL(frame, frame.image, { thumb, token }))
+      if (!res.ok) return null
+      const mimeType = (res.headers.get("content-type") ?? "").split(";")[0].trim()
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(mimeType)) return null
+      const bytes = Buffer.from(await res.arrayBuffer())
+      if (bytes.length <= MAX_IMAGE_BYTES) {
+        return { type: "image", data: bytes.toString("base64"), mimeType }
+      }
     }
+  } catch {
+    // The specs are still useful without the picture.
   }
-
-  return map
+  return null
 }

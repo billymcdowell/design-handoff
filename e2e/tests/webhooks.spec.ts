@@ -88,17 +88,26 @@ test.describe("webhooks", () => {
     await expect(page.getByText("webhook.test").first()).toBeVisible()
   })
 
-  test("an admin's webhook can choose account and feedback events", async ({ page }) => {
-    await page.goto("/login")
-    await page.getByLabel("Email").fill(process.env.E2E_ADMIN_EMAIL!)
-    await page.getByLabel("Password").fill(process.env.E2E_ADMIN_PASSWORD!)
-    await page.getByRole("button", { name: "Login" }).click()
-    await page.getByRole("link", { name: "Webhooks" }).click()
+  test("feedback sent from the app reaches an admin's webhook", async ({ page, api, signIn }) => {
+    // Admins set these up in PocketBase Admin: a webhook with no owner.
+    await api.request("/api/collections/webhooks/records", {
+      method: "POST",
+      token: api.adminToken,
+      json: { name: "Admin", url: `${receiver.url}/admin`, all_events: true },
+    })
+    const developer = await api.createUser("developer")
+    await signIn(developer)
+    await page.goto("/projects")
 
-    await page.getByRole("button", { name: "Add webhook" }).first().click()
+    await page.getByRole("button", { name: "Send feedback" }).click()
     const dialog = page.getByRole("dialog")
-    await dialog.getByText("Choose events").click()
-    await expect(dialog.getByRole("checkbox", { name: "user.created" })).toBeVisible()
-    await expect(dialog.getByRole("checkbox", { name: "feedback.created" })).toBeVisible()
+    await dialog.getByLabel("Message").fill("Please add dark mode")
+    await dialog.getByRole("button", { name: "Send", exact: true }).click()
+    await expect(page.getByText("Thanks — feedback sent")).toBeVisible()
+
+    await api.kickWebhookWorker()
+    await expect.poll(() => typesAt("/admin"), { timeout: 15_000 }).toContain("feedback.created")
+    const feedback = receiver.received.find((r) => r.path === "/admin" && r.json.type === "feedback.created")!
+    expect((feedback.json.data.record as { message: string }).message).toBe("Please add dark mode")
   })
 })

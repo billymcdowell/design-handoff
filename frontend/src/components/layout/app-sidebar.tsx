@@ -1,6 +1,16 @@
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
-import { Component, Folder, Layers, MessageSquarePlus, Palette, Plug, Plus, Webhook } from "lucide-react"
+import {
+  Component,
+  Folder,
+  Layers,
+  MessageSquarePlus,
+  Palette,
+  Plug,
+  Plus,
+  Server,
+  Webhook,
+} from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
@@ -14,7 +24,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
 import { FeedbackDialog } from "@/features/feedback/components/feedback-dialog"
-import { copyMcpConfig } from "@/lib/mcp-config"
+import { McpDialog } from "@/features/mcp/components/mcp-dialog"
 import type { Project } from "@/lib/types"
 import { useAuth } from "@/providers/auth-provider"
 
@@ -22,6 +32,7 @@ export function AppSidebar({ projects }: { projects: Project[] }) {
   const { pathname } = useLocation()
   const { canManage } = useAuth()
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
 
   return (
     <Sidebar>
@@ -118,13 +129,22 @@ export function AppSidebar({ projects }: { projects: Project[] }) {
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          {canManage && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<Link to="/setup" />}
+                isActive={pathname === "/setup"}
+                tooltip="Server setup"
+              >
+                <Server />
+                <span>Server setup</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
-            <SidebarMenuButton
-              onClick={() => void copyMcpConfig()}
-              tooltip="Copy MCP config"
-            >
+            <SidebarMenuButton onClick={() => setMcpOpen(true)} tooltip="Connect an AI assistant">
               <Plug />
-              <span>Copy MCP config</span>
+              <span>Connect an AI assistant</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
@@ -136,6 +156,7 @@ export function AppSidebar({ projects }: { projects: Project[] }) {
         </SidebarMenu>
       </SidebarFooter>
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+      <McpDialog open={mcpOpen} onOpenChange={setMcpOpen} />
     </Sidebar>
   )
 }

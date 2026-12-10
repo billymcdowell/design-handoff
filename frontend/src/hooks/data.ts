@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   getUserProjects,
   getUserProjectById,
@@ -9,14 +9,16 @@ import {
   getLayersByFrame,
   getFramesByName,
   getLayerPaddingMap,
-  getLayer,
   getLayerDetails,
   getSharedFoundations,
   getSharedComponentLibrary,
   listLibraryComponents,
+  listLibraryComponentsByKeys,
   getLibraryComponentByKey,
   listLibraryComponentVariants,
+  getLibraryComponentVariantSpecs,
   findComponentUsages,
+  getServerSetup,
 } from "@/lib/api"
 import { sortFramesByDateDesc, dedupeLatestFrames } from "@/lib/frame-utils"
 import type {
@@ -38,70 +40,76 @@ export interface AsyncState<T> {
   refetch: () => void
 }
 
+interface Settled<T> {
+  /** The request this result belongs to (`key#nonce`). */
+  request: string | null
+  data: T | undefined
+  error: unknown
+}
+
+function isAbortError(err: unknown): boolean {
+  return !!(err && typeof err === "object" && "isAbort" in err && err.isAbort)
+}
+
 /**
  * Minimal data-fetching hook over the PocketBase SDK (no react-query).
- * Re-runs whenever `key` changes; ignores stale resolutions.
+ * Re-runs whenever `key` changes or `refetch` is called and ignores stale
+ * resolutions. The previous data stays in place while the next request is in
+ * flight, so a refetch doesn't flash an empty state.
  */
 export function useAsync<T>(fn: () => Promise<T>, key: string, enabled = true): AsyncState<T> {
-  const [data, setData] = useState<T | undefined>(undefined)
-  const [isLoading, setIsLoading] = useState(enabled)
-  const [error, setError] = useState<unknown>(undefined)
   const [nonce, setNonce] = useState(0)
+  const [settled, setSettled] = useState<Settled<T>>({
+    request: null,
+    data: undefined,
+    error: undefined,
+  })
   const fnRef = useRef(fn)
-  fnRef.current = fn
+  useLayoutEffect(() => {
+    fnRef.current = fn
+  })
 
+  const request = `${key}#${nonce}`
   const refetch = useCallback(() => setNonce((n) => n + 1), [])
 
   useEffect(() => {
-    if (!enabled) {
-      setIsLoading(false)
-      return
-    }
+    if (!enabled) return
     let active = true
-    setIsLoading(true)
-    setError(undefined)
-    fnRef
-      .current()
-      .then((result) => {
-        if (active) {
-          setData(result)
-          setIsLoading(false)
-        }
-      })
-      .catch((err) => {
-        if (!active) return
-        // PocketBase auto-cancels duplicate in-flight requests. Same-hook
-        // supersedes already set active=false in cleanup; a cross-hook cancel
-        // still has active=true — retry so we don't spin forever.
-        const isAbort = !!(err && typeof err === "object" && "isAbort" in err && err.isAbort)
-        if (isAbort) {
-          fnRef
-            .current()
-            .then((result) => {
-              if (active) {
-                setData(result)
-                setIsLoading(false)
-              }
-            })
-            .catch((retryErr) => {
-              if (!active) return
-              const retryAbort =
-                !!(retryErr && typeof retryErr === "object" && "isAbort" in retryErr && retryErr.isAbort)
-              if (!retryAbort) setError(retryErr)
-              setIsLoading(false)
-            })
-          return
-        }
-        setError(err)
-        setIsLoading(false)
-      })
+    const run = (retryOnAbort: boolean) => {
+      fnRef.current().then(
+        (data) => {
+          if (active) setSettled({ request, data, error: undefined })
+        },
+        (err: unknown) => {
+          if (!active) return
+          // PocketBase auto-cancels duplicate in-flight requests. A supersede
+          // from this hook already set active=false; a cancel caused by another
+          // hook asking for the same URL gets one retry.
+          if (isAbortError(err) && retryOnAbort) {
+            run(false)
+            return
+          }
+          setSettled((prev) => ({
+            request,
+            data: prev.data,
+            error: isAbortError(err) ? undefined : err,
+          }))
+        },
+      )
+    }
+    run(true)
     return () => {
       active = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, nonce])
+  }, [request, enabled])
 
-  return { data, isLoading, error, refetch }
+  const current = settled.request === request
+  return {
+    data: settled.data,
+    isLoading: enabled && !current,
+    error: current ? settled.error : undefined,
+    refetch,
+  }
 }
 
 export function useProjects() {
@@ -164,14 +172,11 @@ export function useLayerPaddingMap(frameId?: string) {
   )
 }
 
-export function useLayerInspector(layerId?: string) {
-  return useAsync<{ layer: Layer | null; detail: LayerDetail | null }>(
-    async () => {
-      const [layer, detail] = await Promise.all([getLayer(layerId!), getLayerDetails(layerId!)])
-      return { layer, detail }
-    },
-    `layer-inspector:${layerId}`,
-    !!layerId
+export function useLayerDetails(layerId?: string) {
+  return useAsync<LayerDetail | null>(
+    () => getLayerDetails(layerId!),
+    `layer-details:${layerId}`,
+    !!layerId,
   )
 }
 
@@ -199,6 +204,15 @@ export function useLibraryComponents(enabled = true) {
   )
 }
 
+/** The library components with these keys, for a frame's Components tab. */
+export function useLibraryComponentsByKeys(keys: string[]) {
+  return useAsync<LibraryComponent[]>(
+    () => listLibraryComponentsByKeys(keys),
+    `library-components-by-key:${keys.join(",")}`,
+    keys.length > 0,
+  )
+}
+
 export function useLibraryComponent(key: string | undefined) {
   return useAsync<LibraryComponent | null>(
     () => getLibraryComponentByKey(key!),
@@ -213,6 +227,18 @@ export function useLibraryComponentVariants(componentId: string | undefined) {
     `library-component-variants:${componentId}`,
     !!componentId,
   )
+}
+
+export function useLibraryComponentVariantSpecs(variantId: string | undefined) {
+  return useAsync(
+    () => getLibraryComponentVariantSpecs(variantId!),
+    `library-component-variant-specs:${variantId}`,
+    !!variantId,
+  )
+}
+
+export function useServerSetup(enabled = true) {
+  return useAsync(() => getServerSetup(), "server-setup", enabled)
 }
 
 export function useComponentUsages(key: string | undefined) {

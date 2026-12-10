@@ -1,80 +1,64 @@
-import type { Frame, Project } from "../types.js"
+import { layerTree } from "../compact.js"
 import { frameLayersFilter } from "../filter.js"
 import { getPb } from "../pb.js"
+import type { CodeFormat, Frame, Layer, Project } from "../types.js"
 import { parseFrameUrl } from "../url.js"
-import type { CodeFormat, Layer } from "../types.js"
-import { fetchLayerDetailsMap, mergeLayersWithDetails } from "./shared.js"
+import { codeOptions, fetchFrameImage, fetchLayerDetailsMap } from "./shared.js"
 
 export type GetDesignSpecsArgs = {
   url?: string
   frame_id?: string
   include_code?: boolean
   code_formats?: CodeFormat[]
+  include_image?: boolean
 }
-
-const ALL_CODE_FORMATS: CodeFormat[] = ["css", "tailwind", "react"]
 
 export async function getDesignSpecs(args: GetDesignSpecsArgs) {
   const frameId = resolveFrameId(args)
-  const includeCode = args.include_code !== false
-  const codeFormats =
-    args.code_formats && args.code_formats.length > 0
-      ? args.code_formats
-      : ALL_CODE_FORMATS
-
+  // Code for every layer is most of the payload, and the specs carry the
+  // same values; get_layer_specs returns code for one layer.
+  const options = codeOptions(args, false)
   const pb = getPb()
 
   let frame: Frame
   try {
     frame = await pb.collection("frames").getOne<Frame>(frameId, {
       expand: "project",
+      fields: "*,expand.project.id,expand.project.name",
     })
   } catch {
     throw new Error(`Frame not found: ${frameId}`)
   }
 
-  const layers = await pb.collection("layers").getFullList<Layer>({
-    filter: frameLayersFilter(frameId),
-    sort: "sort_order",
-  })
+  const [layers, details, image] = await Promise.all([
+    pb.collection("layers").getFullList<Layer>({
+      filter: frameLayersFilter(frameId),
+      fields: "id,name,type,parent,x,y,width,height,sort_order",
+      batch: 1000,
+    }),
+    fetchLayerDetailsMap(frameId, options),
+    args.include_image === false ? Promise.resolve(null) : fetchFrameImage(frame),
+  ])
 
-  const detailsMap = await fetchLayerDetailsMap(layers.map((l) => l.id))
-  const merged = mergeLayersWithDetails(layers, detailsMap, {
-    includeCode,
-    codeFormats,
-  })
-
-  const projectExpand = frame.expand?.project
-  const project: Pick<Project, "id" | "name"> | null = projectExpand
-    ? { id: projectExpand.id, name: projectExpand.name }
-    : frame.project
-      ? { id: frame.project, name: "" }
-      : null
-
-  // If expand didn't populate the name, try a lightweight fetch
-  if (project && !project.name && frame.project) {
-    try {
-      const p = await pb.collection("projects").getOne<Project>(frame.project)
-      project.name = p.name
-    } catch {
-      // leave name empty
-    }
-  }
+  const project: Pick<Project, "id" | "name"> | undefined = frame.expand?.project
+    ? { id: frame.expand.project.id, name: frame.expand.project.name }
+    : undefined
 
   return {
-    frame: {
-      id: frame.id,
-      name: frame.name,
-      width: frame.width,
-      height: frame.height,
-      project: frame.project,
-      figma_url: frame.figma_url,
-      image_url: frame.image_url,
-      page_name: frame.page_name,
+    specs: {
+      frame: {
+        id: frame.id,
+        name: frame.name,
+        width: frame.width,
+        height: frame.height,
+        project: project ?? frame.project,
+        page: frame.page_name || undefined,
+        figma_url: frame.figma_url || undefined,
+      },
+      layer_count: layers.length,
+      layers: layerTree(layers, details, options),
     },
-    project,
-    layer_count: merged.length,
-    layers: merged,
+    image,
   }
 }
 

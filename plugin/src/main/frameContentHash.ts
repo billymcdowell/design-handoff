@@ -4,33 +4,7 @@
 // and the exported PNG bytes.
 
 import type { Frame, FrameDetail, Layer, LayerDetail } from "../types"
-
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value)
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`
-  }
-  const obj = value as Record<string, unknown>
-  const keys = Object.keys(obj).sort()
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`
-}
-
-/** FNV-1a 32-bit → 8 hex chars (fast, fine for change detection with length). */
-function fnv1aHex(input: string | Uint8Array): string {
-  let hash = 0x811c9dc5
-  if (typeof input === "string") {
-    for (let i = 0; i < input.length; i++) {
-      hash ^= input.charCodeAt(i)
-      hash = Math.imul(hash, 0x01000193)
-    }
-  } else {
-    for (let i = 0; i < input.length; i++) {
-      hash ^= input[i]
-      hash = Math.imul(hash, 0x01000193)
-    }
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0")
-}
+import { fnv1aHex, stableStringify } from "./hash"
 
 function layerTreeFingerprint(layers: Layer[]): unknown {
   return layers.map((layer) => ({
@@ -78,7 +52,8 @@ export function computeFrameContentHash(args: {
   frame: Pick<Frame, "width" | "height" | "pageName">
   detail: Pick<FrameDetail, "layers">
   layers: Record<string, LayerDetail>
-  imageBytes?: Uint8Array
+  /** `${length}:${fnv1a}` of the exported PNG, see imageFingerprint(). */
+  imageFingerprint?: string
 }): string {
   const layerIds = collectLayerIds(args.detail.layers)
   const structural = stableStringify({
@@ -89,9 +64,9 @@ export function computeFrameContentHash(args: {
     details: detailsFingerprint(layerIds, args.layers),
   })
   const structHash = fnv1aHex(structural)
-  const image = args.imageBytes
-  const imagePart = image
-    ? `${image.length}:${fnv1aHex(image)}`
-    : "0:none"
-  return `v1:${imagePart}:${structHash}`
+  return `v1:${args.imageFingerprint ?? "0:none"}:${structHash}`
+}
+
+export function imageFingerprint(png: Uint8Array): string {
+  return `${png.length}:${fnv1aHex(png)}`
 }

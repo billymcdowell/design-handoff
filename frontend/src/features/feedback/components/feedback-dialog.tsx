@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useLocation } from "react-router"
 import { Button } from "@/components/ui/button"
 import {
@@ -37,12 +37,15 @@ export function FeedbackDialog({
   const [message, setMessage] = useState("")
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
+  // Start blank each time the dialog opens.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
     if (open) {
       setType("idea")
       setMessage("")
     }
-  }, [open])
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
